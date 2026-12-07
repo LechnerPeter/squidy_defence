@@ -21,13 +21,15 @@ public static class PolygonMath {
 	// Distance from point to the polygon's nearest edge, inside or out.
 	public static float DistanceToEdges(Vector2[] polygon, Vector2 point) {
 		float best = float.PositiveInfinity;
-		for (int i = 0; i < polygon.Length; i++) {
-			Vector2 a = polygon[i];
-			Vector2 ab = polygon[(i + 1) % polygon.Length] - a;
-			float t = Mathf.Clamp((point - a).Dot(ab) / ab.LengthSquared(), 0.0f, 1.0f);
-			best = Mathf.Min(best, point.DistanceTo(a + ab * t));
-		}
+		for (int i = 0; i < polygon.Length; i++)
+			best = Mathf.Min(best, DistanceToSegment(point, polygon[i], polygon[(i + 1) % polygon.Length]));
 		return best;
+	}
+
+	public static float DistanceToSegment(Vector2 point, Vector2 a, Vector2 b) {
+		Vector2 ab = b - a;
+		float t = Mathf.Clamp((point - a).Dot(ab) / ab.LengthSquared(), 0.0f, 1.0f);
+		return point.DistanceTo(a + ab * t);
 	}
 
 	// Positive for the winding every board tile is normalized to (see
@@ -68,14 +70,20 @@ public static class PolygonMath {
 
 	// True only when each segment's endpoints lie strictly on opposite sides of the
 	// other - touching at an endpoint or running along the same line doesn't count.
+	// "Strictly" means farther than a thousandth of a pixel from the other's line: a
+	// point computed to lie on an edge (a portal, say) misses it by float rounding,
+	// which at board coordinates of hundreds of pixels is far more than a fixed
+	// tolerance on the cross products themselves would allow.
 	private static bool SegmentsCrossProperly(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
+		const float Tolerance = 1e-3f;
+		float cdTolerance = Tolerance * (d - c).Length();
+		float abTolerance = Tolerance * (b - a).Length();
 		float d1 = Cross(c, d, a);
 		float d2 = Cross(c, d, b);
 		float d3 = Cross(a, b, c);
 		float d4 = Cross(a, b, d);
-		const float Epsilon = 1e-4f;
-		return ((d1 > Epsilon && d2 < -Epsilon) || (d1 < -Epsilon && d2 > Epsilon))
-			&& ((d3 > Epsilon && d4 < -Epsilon) || (d3 < -Epsilon && d4 > Epsilon));
+		return ((d1 > cdTolerance && d2 < -cdTolerance) || (d1 < -cdTolerance && d2 > cdTolerance))
+			&& ((d3 > abTolerance && d4 < -abTolerance) || (d3 < -abTolerance && d4 > abTolerance));
 	}
 
 	private static float Cross(Vector2 a, Vector2 b, Vector2 c) => (b - a).Cross(c - a);

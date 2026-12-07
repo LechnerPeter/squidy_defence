@@ -118,6 +118,10 @@ public abstract partial class BaseTower : Node2D {
 	private readonly List<Polygon2D> _bodies = new List<Polygon2D>();
 	private Color _currentBodyColor;
 
+	// Hat boards: this tower was built on an outpost platform and took over the walls
+	// under it rather than standing on them (see PlaceOutpostTakeover).
+	private bool _takesOverOutpost;
+
 	private readonly System.Collections.Generic.Dictionary<string, StatusEffectState> _statuses = new();
 
 	protected virtual int BaseTier => 1;
@@ -137,17 +141,48 @@ public abstract partial class BaseTower : Node2D {
 		UpdateStatuses((float)delta);
 	}
 
-	public void setup(Node2D projContainer, float cellSize, List<TileShape> cellShapes) {
+	// takesOverOutpost: cellShapes are the walls of an outpost this tower was built on
+	// (hat boards only - see PlaceOutpostTakeover).
+	public void setup(Node2D projContainer, float cellSize, List<TileShape> cellShapes, bool takesOverOutpost = false) {
 		NonBlocking = BaseNonBlocking;
 		InitializeStats();
 
 		ProjectileContainer = projContainer;
 		CellSize = cellSize;
 		CellShapes = cellShapes;
+		_takesOverOutpost = takesOverOutpost;
 
 		PlaceVisuals();
 		ConfigureCombat();
 		QueueRedraw();
+	}
+
+	// Redraws the tower over new shapes for the same tiles - after Einstein mode's
+	// shape slider reshapes the board (see Main.RefitToBoard). The look is rebuilt from
+	// a fresh copy of the scene's own Visual rather than patched, since the shapes it
+	// was fitted to are gone; stats, buffs and everything else stay as they are.
+	public void refit(List<TileShape> cellShapes) {
+		CellShapes = cellShapes;
+		Node2D old = GetNode<Node2D>("Visual");
+		int index = old.GetIndex();
+		Node fresh = GameData.TowerScenes[tower_type].Instantiate();
+		Node2D visual = fresh.GetNode<Node2D>("Visual");
+		fresh.RemoveChild(visual);
+		fresh.Free();
+		RemoveChild(old);
+		old.QueueFree();
+		AddChild(visual);
+		MoveChild(visual, index);
+		_bodies.Clear();
+		PlaceVisuals();
+		if (IsBuffed && HasPlinth && !_takesOverOutpost)
+			AddPlinths();
+		OnVisualsRebuilt();
+		QueueRedraw();
+	}
+
+	// After refit has rebuilt the look - for a tower that changed it since placement.
+	protected virtual void OnVisualsRebuilt() {
 	}
 
 	// A tower's look lives in its own scene, under a "Visual" node authored upright
@@ -158,12 +193,79 @@ public abstract partial class BaseTower : Node2D {
 	// checks, projectile spawns and the buff rings in _Draw aren't affected.
 	private void PlaceVisuals() {
 		Node2D visual = GetNode<Node2D>("Visual");
-		if (CellShapes.Count > 1)
+		if (_takesOverOutpost)
+			PlaceOutpostTakeover(visual);
+		else if (CellShapes.Count > 1)
 			PlaceMergedVisual(visual);
 		else
 			PlaceVisual(visual, CellShapes[0]);
 		BodyColor = _bodies[0].Color;
 		_currentBodyColor = BodyColor;
+	}
+
+	// Hat boards: a tower built on an outpost platform doesn't stand on top of the
+	// outpost as a tile of its own - it takes over the walls under it (CellShapes: all
+	// 3 of a small outpost, or the one wall a big outpost's platform stands for). Each
+	// wall is redrawn as this tower's body - its color, and its shading laid across all
+	// the walls as one piece - covering the outpost's own look, with just one glyph,
+	// at the tower's position, sized to the room the walls leave around it.
+	private void PlaceOutpostTakeover(Node2D visual) {
+		Polygon2D template = AuthoredBodyNames.Select(name => visual.GetNodeOrNull<Polygon2D>(name)).First(found => found != null);
+		foreach (string name in AuthoredBodyNames) {
+			CanvasItem candidate = visual.GetNodeOrNull<CanvasItem>(name);
+			if (candidate != null)
+				candidate.Visible = false;
+		}
+		visual.Position = Vector2.Zero;
+		Vector2[] allCorners = CellShapes.SelectMany(shape => shape.CornerOffsets).ToArray();
+		for (int i = 0; i < CellShapes.Count; i++) {
+			Vector2[] corners = CellShapes[i].CornerOffsets;
+			var wall = (Polygon2D)template.Duplicate();
+			wall.Name = $"Wall{i + 1}";
+			wall.Visible = true;
+			wall.Polygon = corners;
+			if (wall.VertexColors.Length > 0)
+				wall.VertexColors = ShadeLike(template.VertexColors, corners, allCorners);
+			Line2D outline = wall.GetNodeOrNull<Line2D>("Outline");
+			foreach (Node part in wall.GetChildren()) {
+				if (part == outline)
+					continue;
+				wall.RemoveChild(part);
+				part.Free();
+			}
+			if (outline != null)
+				outline.Points = corners;
+			visual.AddChild(wall);
+			_bodies.Add(wall);
+			OnVisualPlaced(wall);
+		}
+
+		Sprite2D authoredGlyph = template.GetNodeOrNull<Sprite2D>("Icon");
+		if (authoredGlyph != null) {
+			var glyph = (Sprite2D)authoredGlyph.Duplicate();
+			glyph.Position = Vector2.Zero;
+			glyph.Rotation = 0.0f;
+			glyph.Scale = authoredGlyph.Scale * (RoomInsideShapes(Vector2.Zero) / PolygonMath.DistanceToEdges(template.Polygon, Vector2.Zero));
+			visual.AddChild(glyph);
+		}
+	}
+
+	// Distance from point to the nearest edge of CellShapes' combined outline - an edge
+	// two of the shapes share is inside it, not part of it.
+	private float RoomInsideShapes(Vector2 point) {
+		var edges = new List<(Vector2 A, Vector2 B)>();
+		foreach (TileShape shape in CellShapes) {
+			Vector2[] corners = shape.CornerOffsets;
+			for (int i = 0; i < corners.Length; i++)
+				edges.Add((corners[i], corners[(i + 1) % corners.Length]));
+		}
+		float best = float.PositiveInfinity;
+		foreach ((Vector2 a, Vector2 b) in edges) {
+			bool shared = edges.Any(other => other.A.IsEqualApprox(b) && other.B.IsEqualApprox(a));
+			if (!shared)
+				best = Mathf.Min(best, PolygonMath.DistanceToSegment(point, a, b));
+		}
+		return best;
 	}
 
 	// The bodies a scene can author under Visual, in order of preference as the base
@@ -381,7 +483,7 @@ public abstract partial class BaseTower : Node2D {
 		big_outpost_stacks = bigOutpostStacks;
 		buff_stacks = outpostStacks + bigOutpostStacks;
 		IsBuffed = buff_stacks > 0;
-		if (IsBuffed && HasPlinth)
+		if (IsBuffed && HasPlinth && !_takesOverOutpost)
 			AddPlinths();
 		buff_tile_types = new Array();
 		foreach (var t in tileBuffs)
@@ -572,12 +674,31 @@ public abstract partial class BaseTower : Node2D {
 	protected virtual void CollectLiveStats(Dictionary data) {
 	}
 
+	// Whether DrawTileBuffIcon draws on CellShapes[shapeIndex] - see OutpostTower.
+	protected virtual bool ShowsTileBuffsAt(int shapeIndex) => true;
+
+	// Hides the body over CellShapes[shapeIndex]. Bodies line up with CellShapes one to
+	// one only for a single tile, or a merged tower rebuilt over its real tiles (see
+	// RebuildOverRealTiles) - which is every merged tower on a hat board, the only
+	// place this is used (see OutpostTower.hand_over_walls).
+	protected void HideBody(int shapeIndex) => _bodies[shapeIndex].Visible = false;
+
+	protected void HideGlyph() {
+		foreach (Node glyph in GetNode("Visual").FindChildren("Icon", nameof(Sprite2D), true, false))
+			((Sprite2D)glyph).Visible = false;
+	}
+
+	// A tower that took over an outpost (see PlaceOutpostTakeover) shows its outpost
+	// buff by wearing the outpost, so it doesn't get the ring as well.
 	protected void DrawBuffRing() {
-		if (!IsBuffed) return;
+		if (!IsBuffed || _takesOverOutpost) return;
 		foreach (TileShape shape in CellShapes)
 			DrawArc(shape.CenterOffset, CellSize * 1.15f, 0.0f, Mathf.Tau, 24, new Color(1.0f, 0.85f, 0.3f, 0.85f), 3.0f);
 	}
 
+	// One set of rings per tile the tower covers - or, for one that took over an
+	// outpost, just one around its glyph, since its buffs come with the platform as a
+	// whole rather than from each wall.
 	protected void DrawTileBuffIcon() {
 		if (buff_tile_types.Count == 0) return;
 		var uniqueTypes = new List<string>();
@@ -586,10 +707,13 @@ public abstract partial class BaseTower : Node2D {
 			if (!uniqueTypes.Contains(ts))
 				uniqueTypes.Add(ts);
 		}
-		foreach (TileShape shape in CellShapes) {
+		IEnumerable<Vector2> centers = _takesOverOutpost
+			? new[] { Vector2.Zero }
+			: CellShapes.Where((_, index) => ShowsTileBuffsAt(index)).Select(shape => shape.CenterOffset);
+		foreach (Vector2 center in centers) {
 			for (int i = 0; i < uniqueTypes.Count; i++) {
 				Color buffColor = GameData.GetTileBuff(uniqueTypes[i])?.Color ?? Colors.White;
-				DrawArc(shape.CenterOffset, CellSize * (0.5f + 0.14f * i), 0.0f, Mathf.Tau, 20, buffColor, 2.5f);
+				DrawArc(center, CellSize * (0.5f + 0.14f * i), 0.0f, Mathf.Tau, 20, buffColor, 2.5f);
 			}
 		}
 	}

@@ -30,6 +30,8 @@ public partial class UI : CanvasLayer {
 	public delegate void PenroseRotateAllCirclesPressedEventHandler();
 	[Signal]
 	public delegate void PenroseExportGridPressedEventHandler();
+	[Signal]
+	public delegate void HatMorphChangedEventHandler(float amount);
 
 	private Label _goldLabel;
 	private Label _livesLabel;
@@ -52,6 +54,7 @@ public partial class UI : CanvasLayer {
 	private Button _penroseFlipAllStarsButton;
 	private Button _penroseRotateAllCirclesButton;
 	private Button _penroseExportGridButton;
+	private Control _hatMorphPanel;
 	private ColorRect _topBarBg;
 	private ColorRect _sidebarBg;
 	private ColorRect _sidebarDivider;
@@ -285,6 +288,59 @@ public partial class UI : CanvasLayer {
 		_penroseRotateAllCirclesButton.Pressed += () => EmitSignal(SignalName.PenroseRotateAllCirclesPressed);
 		_penroseExportGridButton = MakePenroseDebugButton("Export Grid", penrose ? 208.0f : 88.0f);
 		_penroseExportGridButton.Pressed += () => EmitSignal(SignalName.PenroseExportGridPressed);
+		if (!penrose)
+			BuildHatMorphSlider(128.0f);
+	}
+
+	// Einstein View's shape slider: morphs every tile on the board from the hat to its
+	// sibling the turtle, through the family of shapes in between (see HatMorph) - live,
+	// while dragging. Never takes keyboard focus, so Space and Q/E still reach the game.
+	private void BuildHatMorphSlider(float offsetTop) {
+		_hatMorphPanel = new PanelContainer {
+			AnchorLeft = 1.0f,
+			AnchorRight = 1.0f,
+			OffsetLeft = -260.0f,
+			OffsetRight = -20.0f,
+			OffsetTop = offsetTop,
+			Visible = false,
+		};
+		AddChild(_hatMorphPanel);
+		var box = new VBoxContainer();
+		box.AddThemeConstantOverride("separation", 2);
+		_hatMorphPanel.AddChild(box);
+
+		var shapeLabel = new Label { HorizontalAlignment = HorizontalAlignment.Center };
+		shapeLabel.AddThemeFontSizeOverride("font_size", 14);
+		box.AddChild(shapeLabel);
+
+		var row = new HBoxContainer();
+		row.AddThemeConstantOverride("separation", 8);
+		box.AddChild(row);
+		row.AddChild(MakeMorphEndLabel("Hat"));
+		var slider = new HSlider {
+			MinValue = 0.0,
+			MaxValue = 1.0,
+			Step = 0.001,
+			Value = GameManager.Instance.HatMorph,
+			FocusMode = Control.FocusModeEnum.None,
+			SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+			SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+		};
+		row.AddChild(slider);
+		row.AddChild(MakeMorphEndLabel("Turtle"));
+
+		shapeLabel.Text = $"Tile shape: {HatMorph.Describe((float)slider.Value)}";
+		slider.ValueChanged += value => {
+			shapeLabel.Text = $"Tile shape: {HatMorph.Describe((float)value)}";
+			EmitSignal(SignalName.HatMorphChanged, (float)value);
+		};
+	}
+
+	private static Label MakeMorphEndLabel(string text) {
+		var label = new Label { Text = text };
+		label.AddThemeFontSizeOverride("font_size", 12);
+		label.AddThemeColorOverride("font_color", new Color(0.75f, 0.75f, 0.82f, 1.0f));
+		return label;
 	}
 
 	private Button MakePenroseDebugButton(string text, float offsetTop) {
@@ -338,6 +394,8 @@ public partial class UI : CanvasLayer {
 		_penroseFlipAllStarsButton.Visible = repairable;
 		_penroseRotateAllCirclesButton.Visible = repairable;
 		_penroseExportGridButton.Visible = enabled;
+		if (_hatMorphPanel != null)
+			_hatMorphPanel.Visible = enabled;
 		EmitSignal(SignalName.PenroseViewToggled, enabled);
 	}
 

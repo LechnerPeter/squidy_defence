@@ -39,11 +39,16 @@ public static partial class GameData {
 		}
 		else if (type == "outpost") {
 			lines.Add("3 walls that touch each other. No attack.");
-			lines.Add("Their shared corner opens an offset platform for one buffed tower.");
+			// On a hat board, a tower built there takes the walls over (see Main.TakesOverWalls).
+			lines.Add(CurrentTiling == TilingKind.Hat
+				? "Build one tower on it: the tower takes over all 3 walls, buffed."
+				: "Their shared corner opens an offset platform for one buffed tower.");
 		}
 		else if (type == "big_outpost") {
 			lines.Add($"{BigOutpostMinRingSize} or more walls fused at one big junction. No attack.");
-			lines.Add("Opens one raised platform per wall, each for one buffed tower.");
+			lines.Add(CurrentTiling == TilingKind.Hat
+				? "Each wall takes one tower, which takes that wall over, buffed."
+				: "Opens one raised platform per wall, each for one buffed tower.");
 		}
 		else if (type == "flipper") {
 			lines.Add("No attack. The instant it's built, any buff tile in one of its edge-adjacent tiles swaps to the tile directly opposite it.");

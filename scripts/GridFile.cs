@@ -9,7 +9,8 @@ using System.Collections.Generic;
 // generated patch, so the export's copies of them are ignored.
 public sealed class SavedGrid {
 	public TilingKind Tiling = TilingKind.Penrose;
-	public List<BoardTile> Tiles = new List<BoardTile>();
+	public float HatMorph;                           // hat grids: how far toward the turtle it was morphed (see HatMorph)
+	public List<BoardTile> Tiles = new List<BoardTile>();   // hat grids: as generated, before any morph
 	public int Entry;
 	public int Exit;
 	public Dictionary<int, string> Structures = new Dictionary<int, string>();   // tile id -> structure type (rock/water/wall)
@@ -95,11 +96,19 @@ public static class GridFile {
 			return null;
 		}
 
+		// A hat grid exported mid-morph also carries its tiles as generated
+		// ("hat_corners"/"hat_center") - the shape the morph starts from - next to
+		// the morphed ones it was showing.
+		if (hat && data.ContainsKey("hat_morph"))
+			saved.HatMorph = Mathf.Clamp(data["hat_morph"].AsSingle(), 0.0f, 1.0f);
+
 		int cornerCount = hat ? HatGenerator.HatOutline.Length + 1 : 4;
 		foreach (Variant tileVariant in data["tiles"].AsGodotArray()) {
 			Godot.Collections.Dictionary tileData = tileVariant.AsGodotDictionary();
 			int id = saved.Tiles.Count;
-			Godot.Collections.Array cornerData = tileData["corners"].AsGodotArray();
+			string cornersKey = hat && tileData.ContainsKey("hat_corners") ? "hat_corners" : "corners";
+			string centerKey = hat && tileData.ContainsKey("hat_center") ? "hat_center" : "center";
+			Godot.Collections.Array cornerData = tileData[cornersKey].AsGodotArray();
 			if (cornerData.Count != cornerCount) {
 				error = $"tile {id} doesn't have {cornerCount} corners";
 				return null;
@@ -118,11 +127,11 @@ public static class GridFile {
 				// A hat's center is its roomiest interior point (see HatTiling),
 				// which nothing simpler than the generator's own geometry gives -
 				// so it's read back as saved rather than recomputed.
-				if (!tileData.ContainsKey("center")) {
+				if (!tileData.ContainsKey(centerKey)) {
 					error = $"tile {id} has no center";
 					return null;
 				}
-				Godot.Collections.Array center = tileData["center"].AsGodotArray();
+				Godot.Collections.Array center = tileData[centerKey].AsGodotArray();
 				tile.Center = new Vector2(center[0].AsSingle(), center[1].AsSingle());
 				tile.IsMirrored = tileData.ContainsKey("mirrored") && tileData["mirrored"].AsBool();
 				if (tileData.ContainsKey("hat_label") && Enum.TryParse(tileData["hat_label"].AsString(), out HatLabel label))

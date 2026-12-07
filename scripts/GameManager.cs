@@ -64,6 +64,11 @@ public partial class GameManager : Node {
 	}
 	private TilingKind _tiling = TilingKind.Penrose;
 
+	// Einstein mode's tile shape, from the hat (0) to the turtle (1) - see HatMorph.
+	// Kept here, like Tiling, so a new hat board (or Retry) starts in the shape last
+	// picked with the in-game slider.
+	public float HatMorph = 0.0f;
+
 	public override void _Ready() {
 		Instance = this;
 	}

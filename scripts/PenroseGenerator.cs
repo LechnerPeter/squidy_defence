@@ -39,6 +39,16 @@ public static class PenroseGenerator {
 	// produce a vertex with more than 7 tiles.
 	private static readonly double[] Gamma = { 0.41662, 0.010169, 0.825207, 0.29864, 0.368412 };
 
+	// Offsets summing to a whole number (2) - de Bruijn's condition for the result to
+	// be a genuine Penrose tiling, one whose every tile can be decorated to obey the
+	// matching rules (see PenroseTileRules). Gamma above sums to 1.92, which still
+	// tiles the plane with the same two rhombi but isn't a Penrose tiling, so some of
+	// its tiles can never all be oriented to obey the rules. The sum alone doesn't
+	// make a grid singular - special values like all zeros (the symmetric
+	// "cartwheel") do - and these are as arbitrary as Gamma's, bar the last, which
+	// rounds the sum up to 2. Used by the Room Planner (see RoomPlanner).
+	public static readonly double[] GenuineGamma = { 0.41662, 0.010169, 0.825207, 0.29864, 0.449364 };
+
 	private static Vector2 Direction(int family) {
 		double angle = 2.0 * Math.PI * family / FamilyCount;
 		return new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle));
@@ -56,8 +66,10 @@ public static class PenroseGenerator {
 	// circular slice of the same infinite tiling, off to one side instead of
 	// centered on the pattern's own middle. The returned tiles are
 	// translated back so that slice sits at the world origin regardless of
-	// cutoutCenter, matching what every caller already expects.
-	public static List<PenroseTileInstance> Generate(float edgeLength, float radius, Vector2 cutoutCenter = default) {
+	// cutoutCenter, matching what every caller already expects. gamma: the
+	// pentagrid's phase offsets - Gamma unless given (see GenuineGamma).
+	public static List<PenroseTileInstance> Generate(float edgeLength, float radius, Vector2 cutoutCenter = default, double[] gamma = null) {
+		gamma ??= Gamma;
 		var dirs = new Vector2[FamilyCount];
 		for (int m = 0; m < FamilyCount; m++)
 			dirs[m] = Direction(m);
@@ -76,7 +88,7 @@ public static class PenroseGenerator {
 				float det = dirs[j].X * dirs[k].Y - dirs[j].Y * dirs[k].X;
 				for (int kj = -n; kj <= n; kj++) {
 					for (int kk = -n; kk <= n; kk++) {
-						PenroseTileInstance tile = TryBuildTile(dirs, j, k, kj, kk, det, edgeLength, radius, cutoutCenter);
+						PenroseTileInstance tile = TryBuildTile(dirs, gamma, j, k, kj, kk, det, edgeLength, radius, cutoutCenter);
 						if (tile != null)
 							tiles.Add(tile);
 					}
@@ -99,9 +111,9 @@ public static class PenroseGenerator {
 	// through the same 5 direction vectors, nudging the two crossing
 	// families' indices by 0/1 across the 4 corner combinations - de
 	// Bruijn's dual projection.
-	private static PenroseTileInstance TryBuildTile(Vector2[] dirs, int j, int k, int kj, int kk, float det, float edgeLength, float radius, Vector2 cutoutCenter) {
-		double bj = kj + Gamma[j];
-		double bk = kk + Gamma[k];
+	private static PenroseTileInstance TryBuildTile(Vector2[] dirs, double[] gamma, int j, int k, int kj, int kk, float det, float edgeLength, float radius, Vector2 cutoutCenter) {
+		double bj = kj + gamma[j];
+		double bk = kk + gamma[k];
 		double x = (bj * dirs[k].Y - bk * dirs[j].Y) / det;
 		double y = (dirs[j].X * bk - dirs[k].X * bj) / det;
 
@@ -111,7 +123,7 @@ public static class PenroseGenerator {
 		for (int m = 0; m < FamilyCount; m++) {
 			if (m == j || m == k)
 				continue;
-			double proj = x * dirs[m].X + y * dirs[m].Y - Gamma[m];
+			double proj = x * dirs[m].X + y * dirs[m].Y - gamma[m];
 			kIndex[m] = (int)Math.Ceiling(proj);
 		}
 

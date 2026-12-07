@@ -26,6 +26,8 @@ public partial class Main : Node2D {
 		public List<string> Buffs = new List<string>();
 		public int OutpostStacks;
 		public int BigOutpostStacks;
+		public int Index;                              // this platform's place in Parent.platform_offsets
+		public int[] WallShapes = Array.Empty<int>(); // which of Parent's tiles WallCells are, by index (see OutpostTower.hand_over_walls)
 	}
 
 	private class SpawnEntry {
@@ -67,6 +69,16 @@ public partial class Main : Node2D {
 	private readonly HashSet<int> _waterCells = new HashSet<int>();
 	private readonly Dictionary<int, BaseTower> _towerAtCell = new Dictionary<int, BaseTower>();
 	private readonly Dictionary<int, BaseTower> _structureAtCell = new Dictionary<int, BaseTower>();
+
+	// Every structure standing on tiles (rocks, water, walls, towers - not ones on
+	// outpost platforms, which follow their platform): its tiles, and which one its
+	// position is that tile's center (-1: the tiles' centroid). What RefitToBoard
+	// needs to put it back in place after Einstein mode's shape slider moves the tiles.
+	private readonly Dictionary<BaseTower, (List<int> Cells, int Anchor)> _towerTiles = new Dictionary<BaseTower, (List<int>, int)>();
+
+	// The board's tiles changed shape while the Einstein View was showing just the
+	// tiling - everything on them still needs refitting (see OnHatMorphChanged).
+	private bool _refitPending;
 	private readonly List<Platform> _outpostPlatforms = new List<Platform>();
 	private readonly Dictionary<int, string> _buffTiles = new Dictionary<int, string>();
 
@@ -127,6 +139,11 @@ public partial class Main : Node2D {
 				? BoardGrid.GenerateHat(GameData.HatUnit, GameData.HatRadius)
 				: BoardGrid.GeneratePenrose(GameData.PenroseEdgeLength, GameData.PenroseRadius);
 		GameManager.Instance.Tiling = _grid.Tiling;
+		if (_grid.Tiling == TilingKind.Hat) {
+			// Before anything is placed, so it all starts on the chosen shape.
+			GameManager.Instance.HatMorph = saved?.HatMorph ?? GameManager.Instance.HatMorph;
+			_grid.SetHatMorph(GameManager.Instance.HatMorph);
+		}
 		if (OS.IsDebugBuild())
 			GD.Print($"{_grid.Tiling} grid: {_grid.Tiles.Count} tiles, {_grid.Vertices.Count} vertices.");
 		if (_grid.Tiling == TilingKind.Penrose)
@@ -156,6 +173,7 @@ public partial class Main : Node2D {
 		_ui.PenroseFlipAllStarsPressed += OnPenroseFlipAllStars;
 		_ui.PenroseRotateAllCirclesPressed += OnPenroseRotateAllCircles;
 		_ui.PenroseExportGridPressed += OnPenroseExportGrid;
+		_ui.HatMorphChanged += OnHatMorphChanged;
 		RefreshTowerPrices();
 		_hoverOverlay.Draw += DrawHoverOverlay;
 	}
@@ -168,6 +186,11 @@ public partial class Main : Node2D {
 	// the same way as before: a fixed margin past the board's own extents so the
 	// player can't drag off into empty space.
 	private void SetupCamera() {
+		_camera.Position = UpdatePanBounds().GetCenter();
+	}
+
+	// Returns the board's own bounds, after setting the pan limits from them.
+	private Rect2 UpdatePanBounds() {
 		float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
 		float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
 		foreach (BoardTile tile in _grid.Tiles) {
@@ -180,9 +203,9 @@ public partial class Main : Node2D {
 		}
 		Vector2 boardOrigin = new Vector2(minX, minY);
 		Vector2 boardSize = new Vector2(maxX - minX, maxY - minY);
-		_camera.Position = boardOrigin + boardSize / 2.0f;
 		Vector2 margin = new Vector2(500.0f, 500.0f);
 		_cameraPanBounds = new Rect2(boardOrigin - margin, boardSize + margin * 2.0f);
+		return new Rect2(boardOrigin, boardSize);
 	}
 
 	// Zooms around the cursor (the world point under it stays fixed on screen) rather
@@ -319,15 +342,15 @@ public partial class Main : Node2D {
 			return;
 		}
 		ClearEnemyFocus();
+		int cell = _grid.WorldToCell(pos);
 		foreach (Platform platform in _outpostPlatforms) {
-			if (platform.Occupied && pos.DistanceTo(platform.WorldPos) <= GameData.PenroseEdgeLength * 0.85f) {
+			if (platform.Occupied && PlatformCovers(platform, pos, cell)) {
 				BaseTower buffedTower = platform.Tower;
 				_ui.ShowTowerInfo(GameData.DescribeStats(buffedTower.tower_type, buffedTower.get_live_stats_dict(), buffedTower.outpost_stacks, buffedTower.big_outpost_stacks, ToVariantArray(buffedTower.buff_tile_types), GameData.PenroseEdgeLength));
 				ShowInspectedRange(buffedTower);
 				return;
 			}
 		}
-		int cell = _grid.WorldToCell(pos);
 		if (_structureAtCell.TryGetValue(cell, out BaseTower tower)) {
 			_ui.ShowTowerInfo(GameData.DescribeStats(tower.tower_type, tower.get_live_stats_dict(), tower.outpost_stacks, tower.big_outpost_stacks, ToVariantArray(tower.buff_tile_types), GameData.PenroseEdgeLength));
 			ShowInspectedRange(tower);
@@ -478,7 +501,9 @@ public partial class Main : Node2D {
 				_hoverPlatformPreviewPositions = new List<Vector2>();
 				(List<int[]> platformGroups, _) = ComputeBigOutpostPlatforms(result.Cells.Count);
 				foreach (int[] group in platformGroups) {
-					var groupCells = new List<int> { result.Cells[group[0]], result.Cells[group[1]], result.Cells[group[2]] };
+					var groupCells = new List<int>();
+					foreach (int idx in group)
+						groupCells.Add(result.Cells[idx]);
 					_hoverPlatformPreviewPositions.Add(CentroidOf(groupCells));
 				}
 				_hoverPlatformPreviewActive = true;
@@ -613,14 +638,40 @@ public partial class Main : Node2D {
 	}
 
 	private int FindOpenPlatformNear(Vector2 pos, bool includeOccupied = false) {
+		int cell = _grid.Tiling == TilingKind.Hat ? _grid.WorldToCell(pos) : -1;
 		for (int i = 0; i < _outpostPlatforms.Count; i++) {
 			Platform platform = _outpostPlatforms[i];
 			if (platform.Occupied && !includeOccupied)
 				continue;
-			if (pos.DistanceTo(platform.WorldPos) <= GameData.PenroseEdgeLength * 0.85f)
+			if (PlatformCovers(platform, pos, cell))
 				return i;
 		}
 		return -1;
+	}
+
+	// Hat boards: a tower built on an outpost's platform takes over the walls the
+	// platform stands for (Platform.WallCells - all 3 of a small outpost's, or one wall
+	// of a big outpost's - see ComputeBigOutpostPlatforms) rather than standing on top
+	// of them (see BaseTower.setup). Penrose boards keep the raised platform instead.
+	private bool TakesOverWalls(Platform platform) => _grid.Tiling == TilingKind.Hat && platform.WallCells.Count > 0;
+
+	// Whether pos (on tile `cell`) is on a platform: anywhere on the walls a tower
+	// there takes over, or else within reach of the platform's own spot.
+	private bool PlatformCovers(Platform platform, Vector2 pos, int cell) =>
+		TakesOverWalls(platform) ? platform.WallCells.Contains(cell) : pos.DistanceTo(platform.WorldPos) <= GameData.PenroseEdgeLength * 0.85f;
+
+	// What a `type` tower built on this platform covers, relative to the platform: the
+	// walls it takes over, or else a tile shape of its own standing on the platform.
+	private List<TileShape> PlatformShapes(Platform platform, string type) {
+		if (TakesOverWalls(platform))
+			return TileShapesAt(platform.WallCells, platform.WorldPos);
+		bool? needsThin = RequiredTileIsThin(type);
+		TileShape shape = _grid.Tiling == TilingKind.Hat
+			? TileShape.Hat(Vector2.Zero, GameData.HatUnit)
+			: needsThin.HasValue
+				? TileShape.Rhombus(Vector2.Zero, GameData.PenroseEdgeLength, needsThin.Value)
+				: TileShape.Generic(Vector2.Zero, GameData.PenroseEdgeLength);
+		return new List<TileShape> { shape };
 	}
 
 	private void TryPlaceOnPlatform(int platformIndex) {
@@ -636,14 +687,11 @@ public partial class Main : Node2D {
 		BaseTower tower = InstantiateTower(_selectedTowerType);
 		_towerContainer.AddChild(tower);
 		tower.GlobalPosition = platform.WorldPos;
-		bool? needsThin = RequiredTileIsThin(_selectedTowerType);
-		TileShape shape = _grid.Tiling == TilingKind.Hat
-			? TileShape.Hat(Vector2.Zero, GameData.HatUnit)
-			: needsThin.HasValue
-				? TileShape.Rhombus(Vector2.Zero, GameData.PenroseEdgeLength, needsThin.Value)
-				: TileShape.Generic(Vector2.Zero, GameData.PenroseEdgeLength);
-		tower.setup(_projectileContainer, GameData.PenroseEdgeLength, new List<TileShape> { shape });
+		bool takesOver = TakesOverWalls(platform);
+		tower.setup(_projectileContainer, GameData.PenroseEdgeLength, PlatformShapes(platform, _selectedTowerType), takesOver);
 		tower.apply_buffs(outpostStacks, bigOutpostStacks, ToVariantArray(platform.Buffs));
+		if (takesOver && platform.Parent is OutpostTower outpost)
+			outpost.hand_over_walls(platform.Index, platform.WallShapes);
 		platform.Occupied = true;
 		platform.Tower = tower;
 		RefreshTowerPrices();
@@ -746,6 +794,7 @@ public partial class Main : Node2D {
 		if (existing != null) {
 			_towerContainer.RemoveChild(existing);
 			existing.QueueFree();
+			_towerTiles.Remove(existing);
 		}
 		if (blocksPath)
 			_grid.Place(cell);
@@ -755,6 +804,7 @@ public partial class Main : Node2D {
 		_towerContainer.AddChild(tower);
 		tower.GlobalPosition = _grid.CellToWorld(cell);
 		tower.setup(_projectileContainer, GameData.PenroseEdgeLength, TileShapesAt(new List<int> { cell }, _grid.CellToWorld(cell)));
+		_towerTiles[tower] = (new List<int> { cell }, 0);
 		tower.apply_buffs(0, 0, ToVariantArray(TileBuffsForCells(new List<int> { cell })));
 		_structureAtCell[cell] = tower;
 		if (_selectedTowerType != "wall")
@@ -868,6 +918,7 @@ public partial class Main : Node2D {
 		rock.GlobalPosition = _grid.CellToWorld(cell);
 		rock.setup(_projectileContainer, GameData.PenroseEdgeLength, TileShapesAt(new List<int> { cell }, _grid.CellToWorld(cell)));
 		_structureAtCell[cell] = rock;
+		_towerTiles[rock] = (new List<int> { cell }, 0);
 	}
 
 	private void SpawnWater() {
@@ -893,6 +944,7 @@ public partial class Main : Node2D {
 		water.GlobalPosition = _grid.CellToWorld(cell);
 		water.setup(_projectileContainer, GameData.PenroseEdgeLength, TileShapesAt(new List<int> { cell }, _grid.CellToWorld(cell)));
 		_structureAtCell[cell] = water;
+		_towerTiles[water] = (new List<int> { cell }, 0);
 	}
 
 	// A loaded grid (see GridFile.Load) brings back the exact rocks, water and
@@ -985,7 +1037,8 @@ public partial class Main : Node2D {
 		return total;
 	}
 
-	private BaseTower ConsumeAndBuild(List<int> cells, string resultType, Vector2 worldPos) {
+	// anchor: which of `cells` worldPos is the center of, or -1 for their centroid (see _towerTiles).
+	private BaseTower ConsumeAndBuild(List<int> cells, string resultType, Vector2 worldPos, int anchor) {
 		List<int> blockingCells = GameData.GetBlockingCells(resultType, cells);
 		foreach (int c in cells) {
 			if (blockingCells.Contains(c))
@@ -1000,12 +1053,14 @@ public partial class Main : Node2D {
 				_structureAtCell.Remove(c);
 				_towerContainer.RemoveChild(old);
 				old.QueueFree();
+				_towerTiles.Remove(old);
 			}
 		}
 		BaseTower tower = InstantiateTower(resultType);
 		_towerContainer.AddChild(tower);
 		tower.GlobalPosition = worldPos;
 		tower.setup(_projectileContainer, GameData.PenroseEdgeLength, shapes);
+		_towerTiles[tower] = (new List<int>(cells), anchor);
 		tower.apply_buffs(0, 0, ToVariantArray(TileBuffsForCells(cells)));
 		foreach (int c in cells) {
 			_towerAtCell[c] = tower;
@@ -1227,7 +1282,7 @@ public partial class Main : Node2D {
 		return best;
 	}
 
-	private void ExecutePartialBuild(List<int> cells, Dictionary<string, int> missing, string resultType, Vector2 worldPos, List<int[]> platformGroups = null, List<int[]> buffGroups = null) {
+	private void ExecutePartialBuild(List<int> cells, Dictionary<string, int> missing, string resultType, Vector2 worldPos, List<int[]> platformGroups = null, List<int[]> buffGroups = null, int anchor = -1) {
 		platformGroups ??= new List<int[]>();
 		buffGroups ??= new List<int[]>();
 		Godot.Collections.Dictionary data = GameData.GetTowerData(resultType);
@@ -1255,7 +1310,7 @@ public partial class Main : Node2D {
 			_ui.ShowStatus("Not enough gold!");
 			return;
 		}
-		BaseTower tower = ConsumeAndBuild(cells, resultType, worldPos);
+		BaseTower tower = ConsumeAndBuild(cells, resultType, worldPos, anchor);
 		if (platformGroups.Count > 0) {
 			List<int[]> effectiveBuffGroups = buffGroups.Count > 0 ? buffGroups : platformGroups;
 			var platformOffsets = new Godot.Collections.Array();
@@ -1278,6 +1333,8 @@ public partial class Main : Node2D {
 					Buffs = TileBuffsForCells(buffCells),
 					OutpostStacks = initialOutpostStacks,
 					BigOutpostStacks = initialBigOutpostStacks,
+					Index = i,
+					WallShapes = platformGroups[i],
 				});
 				platformOffsets.Add(platformPos - worldPos);
 			}
@@ -1366,10 +1423,18 @@ public partial class Main : Node2D {
 	// the one shared with both neighboring windows, so it's excluded from the buff
 	// pool - mirroring the old system's "corners split pairwise between neighboring
 	// platforms" idea, generalized to however many tiles the found junction has).
-	private static (List<int[]> Platforms, List<int[]> Buffs) ComputeBigOutpostPlatforms(int ringSize) {
+	// A hat junction is only ever 4 walls, so those windows would all crowd within a
+	// few pixels of it; on a hat board each wall is its own platform instead, buffed by
+	// its own tile, and a tower built there takes that wall over (see TakesOverWalls).
+	private (List<int[]> Platforms, List<int[]> Buffs) ComputeBigOutpostPlatforms(int ringSize) {
 		var platforms = new List<int[]>();
 		var buffs = new List<int[]>();
 		for (int i = 0; i < ringSize; i++) {
+			if (_grid.Tiling == TilingKind.Hat) {
+				platforms.Add(new[] { i });
+				buffs.Add(new[] { i });
+				continue;
+			}
 			int next = (i + 1) % ringSize;
 			int nextNext = (i + 2) % ringSize;
 			platforms.Add(new[] { i, next, nextNext });
@@ -1424,7 +1489,7 @@ public partial class Main : Node2D {
 			_ui.ShowStatus("Needs Cannon-Spikes-Cannon (built or empty) in a connected chain.");
 			return;
 		}
-		ExecutePartialBuild(result.Cells, result.Missing, resultType, _grid.CellToWorld(result.Cells[1]));
+		ExecutePartialBuild(result.Cells, result.Missing, resultType, _grid.CellToWorld(result.Cells[1]), anchor: 1);
 	}
 
 	// Samples the straight line between two world points at a fraction of a tile
@@ -1771,6 +1836,89 @@ public partial class Main : Node2D {
 		_projectileContainer.Visible = !enabled;
 		_pathLine.Visible = !enabled;
 		_hoverOverlay.Visible = !enabled;
+		if (!enabled && _refitPending)
+			RefitToBoard();
+		QueueRedraw();
+	}
+
+	// Einstein mode's shape slider (see UI.BuildHatMorphSlider) - reshapes the board's
+	// tiles toward the turtle (see BoardGrid.SetHatMorph). The slider only shows in the
+	// Einstein View, which hides everything but the tiling, so while it's dragged only
+	// the tiling follows; everything standing on the tiles is refitted once, on the
+	// way back out of the view, rather than rebuilt on every step of the drag.
+	private void OnHatMorphChanged(float amount) {
+		GameManager.Instance.HatMorph = amount;
+		_grid.SetHatMorph(amount);
+		_refitPending = true;
+		if (!_penroseViewOnly)
+			RefitToBoard();
+		QueueRedraw();
+	}
+
+	// After the tiles change shape, puts everything that stands on them back in place:
+	// every structure re-anchored and redrawn over its tiles' new shapes, outpost
+	// platforms moved with their walls (and whatever stands on them with them), and the
+	// path - with every enemy already on it - re-routed through the new centers. Which
+	// tile is which, and so what's blocked and where paths can go, never changes.
+	private void RefitToBoard() {
+		_refitPending = false;
+		UpdatePanBounds();
+		foreach (KeyValuePair<BaseTower, (List<int> Cells, int Anchor)> entry in _towerTiles) {
+			(List<int> cells, int anchor) = entry.Value;
+			Vector2 pos = anchor >= 0 ? _grid.CellToWorld(cells[anchor]) : CentroidOf(cells);
+			entry.Key.GlobalPosition = pos;
+			entry.Key.refit(TileShapesAt(cells, pos));
+		}
+
+		var platformsOf = new Dictionary<BaseTower, List<Platform>>();
+		var platformsOn = new Dictionary<BaseTower, List<Platform>>();
+		foreach (Platform platform in _outpostPlatforms) {
+			if (platform.WallCells.Count > 0)
+				platform.WorldPos = CentroidOf(platform.WallCells);
+			else if (platform.Parent != null)
+				platform.WorldPos = platform.Parent.GlobalPosition;
+			if (platform.Parent != null) {
+				if (!platformsOf.TryGetValue(platform.Parent, out List<Platform> own))
+					platformsOf[platform.Parent] = own = new List<Platform>();
+				own.Add(platform);
+			}
+			if (platform.Tower != null) {
+				if (!platformsOn.TryGetValue(platform.Tower, out List<Platform> under))
+					platformsOn[platform.Tower] = under = new List<Platform>();
+				under.Add(platform);
+			}
+		}
+		foreach (KeyValuePair<BaseTower, List<Platform>> entry in platformsOf) {
+			var offsets = new Godot.Collections.Array();
+			entry.Value.Sort((a, b) => a.Index.CompareTo(b.Index));
+			foreach (Platform platform in entry.Value)
+				offsets.Add(platform.WorldPos - entry.Key.GlobalPosition);
+			entry.Key.platform_offsets = offsets;
+			entry.Key.QueueRedraw();
+		}
+		foreach (KeyValuePair<BaseTower, List<Platform>> entry in platformsOn) {
+			BaseTower tower = entry.Key;
+			if (entry.Value.Count == 1) {
+				Platform platform = entry.Value[0];
+				tower.GlobalPosition = platform.WorldPos;
+				tower.refit(PlatformShapes(platform, tower.tower_type));
+				continue;
+			}
+			// A tower merged across several platforms (see TryPlatformMergeAt) sits at
+			// their outpost's position, a generic shape over each platform.
+			Vector2 pos = entry.Value[0].Parent?.GlobalPosition ?? tower.GlobalPosition;
+			tower.GlobalPosition = pos;
+			var shapes = new List<TileShape>();
+			foreach (Platform platform in entry.Value)
+				shapes.Add(TileShape.Generic(platform.WorldPos - pos, GameData.PenroseEdgeLength));
+			tower.refit(shapes);
+		}
+
+		RecomputePath();
+		RerouteAllEnemies();
+		_hoverCell = -1;
+		_inspectedRangeActive = false;
+		_hoverOverlay.QueueRedraw();
 		QueueRedraw();
 	}
 
@@ -1798,7 +1946,15 @@ public partial class Main : Node2D {
 		}
 		if (_hoverPlatformIndex != -1) {
 			Color pc = _hoverValid ? new Color(0.3f, 0.9f, 0.4f, 0.55f) : new Color(0.9f, 0.2f, 0.2f, 0.55f);
-			DrawPlatformMarker(_outpostPlatforms[_hoverPlatformIndex].WorldPos, pc);
+			Platform hovered = _outpostPlatforms[_hoverPlatformIndex];
+			if (TakesOverWalls(hovered)) {
+				// Exactly what the tower would take over.
+				foreach (int wall in hovered.WallCells)
+					_hoverOverlay.DrawColoredPolygon(TilePoints(wall), pc);
+			}
+			else {
+				DrawPlatformMarker(hovered.WorldPos, pc);
+			}
 		}
 		else if ((_selectedTowerType != "" || _placingBuffTileType != "") && _grid.IsInBounds(_hoverCell)) {
 			Color c = _hoverValid ? new Color(0.3f, 0.9f, 0.4f, 0.35f) : new Color(0.9f, 0.2f, 0.2f, 0.35f);
@@ -2048,6 +2204,16 @@ public partial class Main : Node2D {
 			if (hat) {
 				entry["mirrored"] = tile.IsMirrored;
 				entry["hat_label"] = tile.HatLabel.ToString();
+				// Mid-morph, the tile as generated too - what a reload morphs from
+				// (see GridFile.Load).
+				if (_grid.HatMorphAmount > 0.0f) {
+					(Vector2[] hatCorners, Vector2 hatCenter) = _grid.HatShape(tile.Id);
+					var hatCornerPoints = new Godot.Collections.Array();
+					foreach (Vector2 corner in hatCorners)
+						hatCornerPoints.Add(ToJsonPoint(corner));
+					entry["hat_corners"] = hatCornerPoints;
+					entry["hat_center"] = ToJsonPoint(hatCenter);
+				}
 			}
 			else {
 				entry["thin"] = tile.IsThin;
@@ -2087,7 +2253,9 @@ public partial class Main : Node2D {
 			{ "entry", _grid.Entry },
 			{ "exit", _grid.Exit },
 		};
-		if (!hat)
+		if (hat)
+			data["hat_morph"] = _grid.HatMorphAmount;
+		else
 			data["problem_tile_ids"] = new Godot.Collections.Array<int>(problemTiles);
 		data["tiles"] = tiles;
 		data["vertices"] = vertices;

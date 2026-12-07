@@ -1,6 +1,10 @@
 using Godot;
 
 public partial class RockTower : BaseTower {
+	// Drawn once and kept, so a rock keeps its look when it's refitted to a reshaped
+	// tile (see BaseTower.refit).
+	private float[] _cornerJitter;
+
 	public RockTower() {
 		tower_type = "rock";
 	}
@@ -17,8 +21,13 @@ public partial class RockTower : BaseTower {
 	// together still never make its outline cross itself.
 	protected override void OnVisualPlaced(Polygon2D body) {
 		Vector2[] pts = body.Polygon;
+		if (_cornerJitter == null || _cornerJitter.Length != pts.Length) {
+			_cornerJitter = new float[pts.Length];
+			for (int i = 0; i < pts.Length; i++)
+				_cornerJitter[i] = 0.55f + GD.Randf() * 0.3f;
+		}
 		for (int i = 0; i < pts.Length; i++)
-			pts[i] *= 0.55f + GD.Randf() * 0.3f;
+			pts[i] *= _cornerJitter[i];
 		body.Polygon = pts;
 		body.GetNode<Line2D>("Outline").Points = pts;
 	}

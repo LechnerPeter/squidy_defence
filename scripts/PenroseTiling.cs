@@ -25,8 +25,15 @@ public static class PenroseTiling {
 	// superset's own cut before there's a chance to decide whether to keep it.
 	private const float TripletKeepMarginEdgeLengths = 3.0f;
 
-	public static (List<BoardTile> Tiles, List<BoardVertex> Vertices) Generate(float edgeLength, float radius, Vector2 cutoutCenter = default) {
-		List<PenroseTileInstance> raw = CutKeepingTripletsWhole(edgeLength, radius, cutoutCenter);
+	public static (List<BoardTile> Tiles, List<BoardVertex> Vertices) Generate(float edgeLength, float radius, Vector2 cutoutCenter = default) =>
+		Orient(CutKeepingTripletsWhole(edgeLength, radius, cutoutCenter), edgeLength, repair: true);
+
+	// Turns any raw patch (see PenroseGenerator) into BoardTiles with every tile's
+	// orientation resolved against PenroseTileRules (see ResolveOrientations), and -
+	// with `repair` - the automatic local repairs tried too (see RepairLocalCircles).
+	// Without them it's quick enough to run on every change of a live layout (the
+	// Room Planner's), leaving the repairs to be run on request.
+	public static (List<BoardTile> Tiles, List<BoardVertex> Vertices) Orient(List<PenroseTileInstance> raw, float edgeLength, bool repair) {
 		var tiles = new List<BoardTile>(raw.Count);
 		for (int i = 0; i < raw.Count; i++) {
 			PenroseTileInstance inst = raw[i];
@@ -41,7 +48,7 @@ public static class PenroseTiling {
 		ResolveOrientations(tiles, edgeLength, out int connectionProblems, out int colorProblems);
 		List<BoardVertex> vertices = BuildAdjacency(tiles);
 
-		if (connectionProblems > 0 || colorProblems > 0) {
+		if (repair && (connectionProblems > 0 || colorProblems > 0)) {
 			RepairLocalCircles(tiles, vertices, edgeLength);
 			// Tile corners changed during repair, and a rotated triplet can
 			// touch different outer vertices than before - rebuild from
@@ -56,7 +63,7 @@ public static class PenroseTiling {
 			colorProblems = PenroseTileRules.ValidateArcColors(finalInstances, edgeLength, logDetails: false);
 		}
 
-		if (OS.IsDebugBuild() && (connectionProblems > 0 || colorProblems > 0))
+		if (repair && OS.IsDebugBuild() && (connectionProblems > 0 || colorProblems > 0))
 			GD.PushWarning($"PenroseTiling.Generate: {connectionProblems} connection and {colorProblems} arc-color problem(s) remain after automatic repair - some tiles have no single orientation that satisfies every real neighbor under PenroseTileRules.AllowedConnections.");
 
 		return (tiles, vertices);
@@ -226,7 +233,13 @@ public static class PenroseTiling {
 	// button (Main.cs) - "tries every 3-tile blue circle rotation" - a single
 	// pass over every current circle candidate, kept independent per flip.
 	// Returns how many triplets were actually rotated.
-	public static int TryFlipAllCircleTriplets(List<BoardTile> tiles, List<BoardVertex> vertices, float edgeLength) {
+	//
+	// onlyTouching (here and in the two passes below): if given, only changes
+	// involving one of these tiles are tried. Passing the tiles that currently
+	// break the rules loses nothing - a change made only to tiles that already
+	// obey them can't fix anything, since every problem involves a tile breaking
+	// a rule - and keeps a pass quick on a big patch (the Room Planner's floor).
+	public static int TryFlipAllCircleTriplets(List<BoardTile> tiles, List<BoardVertex> vertices, float edgeLength, ICollection<int> onlyTouching = null) {
 		int flippedCount = 0;
 		var candidateVertexIds = new List<int>();
 		foreach (BoardVertex v in vertices) {
@@ -237,7 +250,7 @@ public static class PenroseTiling {
 				if (tiles[id].IsThin)
 					thinCount++;
 			}
-			if (thinCount == 2)
+			if (thinCount == 2 && (onlyTouching == null || v.Ring.Exists(onlyTouching.Contains)))
 				candidateVertexIds.Add(v.Id);
 		}
 
@@ -289,9 +302,11 @@ public static class PenroseTiling {
 	// (every tile, not just candidates), so it's exposed as an explicit
 	// manual action rather than run automatically on every generation.
 	// Returns how many tiles were kept flipped.
-	public static int TryFlipAllSingleTiles(List<BoardTile> tiles, float edgeLength) {
+	public static int TryFlipAllSingleTiles(List<BoardTile> tiles, float edgeLength, ICollection<int> onlyTouching = null) {
 		int flippedCount = 0;
 		foreach (BoardTile t in tiles) {
+			if (onlyTouching != null && !onlyTouching.Contains(t.Id))
+				continue;
 			Vector2[] savedCorners = t.Corners;
 			int[] savedIds = t.CornerVertexIds;
 			int before = TotalProblems(tiles, edgeLength);
@@ -330,7 +345,7 @@ public static class PenroseTiling {
 	// measured worse overall across real patches - flipping the whole star
 	// together, though a less "obviously correct" move, finds more real
 	// improvement in practice. Returns how many stars were flipped.
-	public static int TryFlipAllStarsInsideOut(List<BoardTile> tiles, List<BoardVertex> vertices, float edgeLength) {
+	public static int TryFlipAllStarsInsideOut(List<BoardTile> tiles, List<BoardVertex> vertices, float edgeLength, ICollection<int> onlyTouching = null) {
 		int flippedCount = 0;
 		foreach (BoardVertex vertex in vertices) {
 			if (vertex.Ring.Count != 5)
@@ -339,6 +354,8 @@ public static class PenroseTiling {
 			foreach (int id in vertex.Ring)
 				members.Add(tiles[id]);
 			if (members.Exists(t => t.IsThin))
+				continue;
+			if (onlyTouching != null && !members.Exists(t => onlyTouching.Contains(t.Id)))
 				continue;
 
 			var savedCorners = new Vector2[5][];

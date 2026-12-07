@@ -1,0 +1,12 @@
+The Room Planner's wood: photos of real veneer, both CC0 (public domain) from
+Poly Haven, re-encoded smaller. Both tile seamlessly. Their import mode is "keep",
+so they ship as they are and RoomPlanner.cs loads them directly - it shades each
+to its tile type's color itself.
+
+oak.jpg     "Oak Veneer 01" by Jenelle van Heerden
+            https://polyhaven.com/a/oak_veneer_01
+            2K color map: 183 x 183 cm of veneer, the grain running down it.
+
+walnut.jpg  "Smoked Walnut Veneer" by Jenelle van Heerden
+            https://polyhaven.com/a/smoked_walnut_veneer
+            1K color map: 100 x 100 cm of veneer, the grain running across it.

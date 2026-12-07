@@ -11,6 +11,7 @@ using System.Globalization;
 // generated grid once the game starts.
 public partial class TitleScreen : Control {
 	private const string MainScenePath = "res://scenes/Main.tscn";
+	private const string RoomPlannerScenePath = "res://scenes/RoomPlanner.tscn";
 
 	private ItemList _savedList;
 	private Button _loadButton;
@@ -39,6 +40,9 @@ public partial class TitleScreen : Control {
 
 		AddModeButton(box, TilingKind.Penrose, "Two tiles, thin and thick rhombi - each tower needs the right one.");
 		AddModeButton(box, TilingKind.Hat, "One tile, the aperiodic \"hat\" - any tower fits anywhere.");
+		// Not a game: plans a real Penrose floor (see RoomPlanner).
+		AddButtonWithBlurb(box, "Room Planner", "Lay a Penrose floor into a real room: pick the tile size, colors and room size.",
+			() => GetTree().ChangeSceneToFile(RoomPlannerScenePath));
 
 		box.AddChild(new HSeparator());
 
@@ -75,13 +79,16 @@ public partial class TitleScreen : Control {
 
 	// A button that starts a freshly generated grid of this tiling, with a line under
 	// it saying what sets the tiling apart.
-	private void AddModeButton(VBoxContainer box, TilingKind tiling, string blurb) {
+	private void AddModeButton(VBoxContainer box, TilingKind tiling, string blurb) =>
+		AddButtonWithBlurb(box, $"New {tiling.DisplayName()} Grid", blurb, () => StartGame("", tiling));
+
+	private static void AddButtonWithBlurb(VBoxContainer box, string text, string blurb, Action pressed) {
 		var button = new Button {
-			Text = $"New {tiling.DisplayName()} Grid",
+			Text = text,
 			CustomMinimumSize = new Vector2(0, 40),
 		};
 		button.AddThemeFontSizeOverride("font_size", 16);
-		button.Pressed += () => StartGame("", tiling);
+		button.Pressed += pressed;
 		box.AddChild(button);
 
 		var blurbLabel = new Label {

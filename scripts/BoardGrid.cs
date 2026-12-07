@@ -256,9 +256,14 @@ public class BoardGrid {
 
 	private readonly HashSet<int> _blocked = new HashSet<int>();
 
-	// Hat boards only - see WorldToCell and Portal.
+	// Hat boards only - see WorldToCell, Portal and SetHatMorph.
 	private TileLookup _lookup;
 	private Dictionary<(int, int), Vector2> _portals;
+	private HatMorph _morph;
+
+	// How far a hat board's tiles have been morphed from the hat toward the turtle
+	// (0 to 1 - see SetHatMorph).
+	public float HatMorphAmount { get; private set; }
 
 	private BoardGrid(TilingKind tiling, List<BoardTile> tiles, List<BoardVertex> vertices, int entry, int exit) {
 		Tiling = tiling;
@@ -266,9 +271,27 @@ public class BoardGrid {
 		Vertices = vertices;
 		Entry = entry;
 		Exit = exit;
-		if (tiling == TilingKind.Hat)
+		if (tiling == TilingKind.Hat) {
+			_morph = new HatMorph(tiles, vertices);
 			BuildHatHelpers();
+		}
 	}
+
+	// Hat boards: reshapes every tile to Tile(a, b) between the hat (0) and the turtle
+	// (1) - see HatMorph. Only where tiles sit and what shape they are changes; which
+	// tile neighbors which, and so every path, stays exactly the same.
+	public void SetHatMorph(float amount) {
+		if (_morph == null)
+			return;
+		HatMorphAmount = Mathf.Clamp(amount, 0.0f, 1.0f);
+		_morph.Apply(HatMorphAmount, Tiles, Vertices);
+		_lookup = new TileLookup(Tiles);
+		_portals = null; // rebuilt when next needed - not on every step of a slider drag
+	}
+
+	// A hat board's tile as generated, before any morph (see GridFile).
+	public (Vector2[] Corners, Vector2 Center) HatShape(int tileId) =>
+		_morph != null ? _morph.HatShape(tileId) : (Tiles[tileId].Corners, Tiles[tileId].Center);
 
 	public static BoardGrid GeneratePenrose(float edgeLength, float radius) {
 		// Slice the circular patch off-center from the broader pentagrid
@@ -427,8 +450,9 @@ public class BoardGrid {
 	// through the portal, never. Null for tiles that aren't neighbors, and on a
 	// Penrose board, whose convex rhombi don't need one.
 	public Vector2? Portal(int fromTile, int toTile) {
-		if (_portals == null)
+		if (Tiling != TilingKind.Hat)
 			return null;
+		_portals ??= BuildPortals(Tiles);
 		return _portals.TryGetValue(fromTile < toTile ? (fromTile, toTile) : (toTile, fromTile), out Vector2 portal) ? portal : null;
 	}
 
