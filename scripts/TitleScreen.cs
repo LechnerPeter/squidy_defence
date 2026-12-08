@@ -40,8 +40,8 @@ public partial class TitleScreen : Control {
 
 		AddModeButton(box, TilingKind.Penrose, "Two tiles, thin and thick rhombi - each tower needs the right one.");
 		AddModeButton(box, TilingKind.Hat, "One tile, the aperiodic \"hat\" - any tower fits anywhere.");
-		// Not a game: plans a real Penrose floor (see RoomPlanner).
-		AddButtonWithBlurb(box, "Room Planner", "Lay a Penrose floor into a real room: pick the tile size, colors and room size.",
+		// Not a game: plans a real floor (see RoomPlanner).
+		AddButtonWithBlurb(box, "Room Planner", "Lay a real floor - Penrose, hats or classic parquet - into a room of any shape: pick the pattern, tile size and colors.",
 			() => GetTree().ChangeSceneToFile(RoomPlannerScenePath));
 
 		box.AddChild(new HSeparator());
