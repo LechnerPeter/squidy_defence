@@ -1,12 +1,24 @@
-The Room Planner's wood: photos of real veneer, both CC0 (public domain) from
-Poly Haven, re-encoded smaller. Both tile seamlessly. Their import mode is "keep",
+The Room Planner's wood: photos of real veneer, all CC0 (public domain) from
+Poly Haven, re-encoded smaller. All tile seamlessly. Their import mode is "keep",
 so they ship as they are and RoomPlanner.cs loads them directly - it shades each
 to its tile type's color itself.
 
-oak.jpg     "Oak Veneer 01" by Jenelle van Heerden
-            https://polyhaven.com/a/oak_veneer_01
-            2K color map: 183 x 183 cm of veneer, the grain running down it.
+oak.jpg       "Oak Veneer 01" by Jenelle van Heerden
+              https://polyhaven.com/a/oak_veneer_01
+              2K color map: 183 x 183 cm of veneer, the grain running down it.
 
-walnut.jpg  "Smoked Walnut Veneer" by Jenelle van Heerden
-            https://polyhaven.com/a/smoked_walnut_veneer
-            1K color map: 100 x 100 cm of veneer, the grain running across it.
+walnut.jpg    "Smoked Walnut Veneer" by Jenelle van Heerden
+              https://polyhaven.com/a/smoked_walnut_veneer
+              1K color map: 100 x 100 cm of veneer, the grain running across it.
+
+The rest are 1K color maps of 100 x 100 cm of veneer, the grain running across
+them, all by Jenelle van Heerden:
+
+ash.jpg       "Ash Veneer"          https://polyhaven.com/a/ash_veneer
+bamboo.jpg    "Bamboo Veneer"       https://polyhaven.com/a/bamboo_veneer
+cherry.jpg    "Cherry Veneer"       https://polyhaven.com/a/cherry_veneer
+maple.jpg     "White Maple Veneer"  https://polyhaven.com/a/white_maple_veneer
+olive.jpg     "Olive Veneer"        https://polyhaven.com/a/olive_veneer
+rosewood.jpg  "Rosewood Veneer 02"  https://polyhaven.com/a/rosewood_veneer_02
+sapele.jpg    "Sapele Veneer 02"    https://polyhaven.com/a/sapele_veneer_02
+teak.jpg      "Teak Veneer"         https://polyhaven.com/a/teak_veneer

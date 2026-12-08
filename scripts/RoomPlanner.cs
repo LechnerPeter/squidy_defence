@@ -5,17 +5,21 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-// Room Planner (from the title screen): lays a real floor of one or two tile types -
-// oak and walnut to start with (photos of real wood, in colors of your choosing) -
-// into a room, in centimetres (1 world unit = 1 cm): a rectangle of a given size, or
-// any outline of straight walls, drawn and edited with the mouse (see Room outline).
+// Room Planner - exported, an app of its own: Room Planner.exe (see Standalone); in
+// the editor, the title screen reaches it too. Lays a real floor of one or two tile
+// types - oak and walnut to start with, or any of ten woods (photos of real wood, in
+// colors of your choosing) - into a room, in centimetres (1 world unit = 1 cm): a
+// rectangle of a given size, or any outline of straight walls, drawn and edited with
+// the mouse (see Room outline).
 // The pattern - Penrose's rhombi, or his kites and darts, Ammann-Beenker's squares
 // and rhombi, the "hat" einstein, or one of parquet's classic lays: herringbone,
 // chevron, straight, basket weave, ladder or windmill (see FloorPatterns) - covers
 // the room plus a margin of padding all round, and can be slid and turned under the
 // room's walls to choose where it gets cut; every change updates what it takes:
-// whole tiles, tiles that need cutting to fit along a wall, and awkwardly small cut
-// pieces.
+// whole tiles, tiles that need cutting to fit along a wall - or short of it, by an
+// expansion gap - and awkwardly small cut pieces. The planner can look for where to
+// slide it for the fewest of those (see Finding a good position), and reckons the
+// skirting boards, too.
 //
 // Unlike the game's boards, the Penrose rhombi are a true Penrose tiling (see
 // PenroseGenerator.GenuineGamma), so every tile can be turned to obey the matching
@@ -30,7 +34,16 @@ public partial class RoomPlanner : Node2D {
 	private const string ExportDir = "user://room_plans";
 	private const string LayoutsDir = "user://room_layouts";
 	private const string TitleScenePath = "res://scenes/Title.tscn";
+	private const string AppName = "Room Planner";
 	private const float PanelWidth = 340.0f;
+
+	// The "Room Planner" export preset (export_presets.cfg) builds the planner as an app
+	// of its own: its build carries this feature tag, which makes the planner its main
+	// scene (see project.godot) - so there's no title screen to go back to. The plans
+	// stay where they've always been, in the game's user:// folder: Godot names that
+	// folder after the project, and both builds keep the project's name.
+	private const string StandaloneFeature = "room_planner";
+	private static bool Standalone => OS.HasFeature(StandaloneFeature);
 
 	// A cut piece smaller than this share of its tile is flagged - fiddly to cut and
 	// easy to break, so worth sliding the pattern to avoid.
@@ -59,6 +72,16 @@ public partial class RoomPlanner : Node2D {
 	private const float AlignPixels = 8.0f;
 	private const float AngleSnap = 5.0f;
 	private const float MinRoomArea = 400.0f; // cm²
+
+	// Real parquet stops short of the walls - by an expansion gap, hidden under the
+	// skirting, that lets it swell and shrink with the seasons. Its tiles are cut to
+	// the gap's line rather than to the walls.
+	private const float MaxWallGap = 5.0f;
+
+	// Skirting boards come in lengths, and a tenth more than the walls take is bought
+	// for the cuts at corners and doorways - the usual allowance.
+	private const float DefaultBoardLength = 240.0f;
+	private const float SkirtingAllowance = 0.1f;
 
 	private static readonly Color Background = new Color(0.08f, 0.1f, 0.14f);
 	private static readonly Color PaddingBackground = new Color(0.12f, 0.14f, 0.19f);
@@ -278,18 +301,53 @@ public partial class RoomPlanner : Node2D {
 		public float WoodShade = 1.0f;
 	}
 
-	// A photo of real wood veneer for one tile type (see res://textures/wood/CREDITS.txt)
-	// and the texture made from it in that type's color.
+	// A wood on offer: a photo of real veneer (see res://textures/wood/CREDITS.txt),
+	// and the wood's own color, finished - which a tile type takes on when it's made of
+	// the wood, to shade as it likes after.
+	private sealed class Species {
+		public string Key;     // in settings and the export
+		public string Name;    // in the panel's lists - and, once chosen, the tile type's material
+		public string Path;    // the photo
+		public float SizeCm;   // the width of wood the photo shows - they're square
+		public bool GrainDown; // the grain runs down the photo, else across it
+		public Color Color;
+	}
+
+	private static readonly Species[] Woods = {
+		new Species { Key = "ash", Name = "Ash", Path = "res://textures/wood/ash.jpg", SizeCm = 100.0f, Color = new Color(0.8f, 0.7f, 0.54f) },
+		new Species { Key = "bamboo", Name = "Bamboo", Path = "res://textures/wood/bamboo.jpg", SizeCm = 100.0f, Color = new Color(0.85f, 0.71f, 0.48f) },
+		new Species { Key = "cherry", Name = "Cherry", Path = "res://textures/wood/cherry.jpg", SizeCm = 100.0f, Color = new Color(0.72f, 0.45f, 0.3f) },
+		new Species { Key = "maple", Name = "Maple", Path = "res://textures/wood/maple.jpg", SizeCm = 100.0f, Color = new Color(0.89f, 0.8f, 0.64f) },
+		new Species { Key = "oak", Name = "Oak", Path = "res://textures/wood/oak.jpg", SizeCm = 183.0f, GrainDown = true, Color = Oak },
+		new Species { Key = "olive", Name = "Olive", Path = "res://textures/wood/olive.jpg", SizeCm = 100.0f, Color = new Color(0.83f, 0.7f, 0.52f) },
+		new Species { Key = "rosewood", Name = "Rosewood", Path = "res://textures/wood/rosewood.jpg", SizeCm = 100.0f, Color = new Color(0.45f, 0.25f, 0.16f) },
+		new Species { Key = "sapele", Name = "Sapele", Path = "res://textures/wood/sapele.jpg", SizeCm = 100.0f, Color = new Color(0.58f, 0.34f, 0.22f) },
+		new Species { Key = "teak", Name = "Teak", Path = "res://textures/wood/teak.jpg", SizeCm = 100.0f, Color = new Color(0.66f, 0.47f, 0.29f) },
+		new Species { Key = "walnut", Name = "Walnut", Path = "res://textures/wood/walnut.jpg", SizeCm = 100.0f, Color = Walnut },
+	};
+
+	// Each tile type's wood to start with - and in plans from before there was a
+	// choice.
+	private static readonly string[] StartingWoods = { "oak", "walnut" };
+
+	// The wood of that key - or the type's starting wood, if there's none.
+	private static Species WoodNamed(string key, int type) =>
+		Woods.FirstOrDefault(species => species.Key == key) ?? Woods.First(species => species.Key == StartingWoods[type]);
+
+	// A wood's photo, loaded (see LoadPhoto).
+	private sealed class Photo {
+		public int Width, Height; // in pixels
+		public byte[] Pixels;     // 3 bytes a pixel (red, green, blue), then its mipmaps
+		public long[][] Counts;   // for each channel, how many of the photo's pixels have each value
+	}
+
+	// A tile type's wood as drawn: its species' photo, shaded to the type's color.
 	private sealed class Wood {
-		public string Path;
-		public float SizeCm;        // the width of wood the photo shows - they're square
-		public bool GrainDown;      // the grain runs down the photo, else across it
-		public int Width, Height;   // the photo's, in pixels
-		public byte[] Pixels;       // the photo, 3 bytes a pixel (red, green, blue), then its mipmaps; null if it couldn't be loaded
-		public long[][] Counts;     // for each channel, how many of the photo's pixels have each value
+		public Species Species;
 		public byte[] Shaded;       // Tinted's work space, kept rather than made anew for every color
 		public ImageTexture Texture;
-		public Color TextureColor;  // the color Texture was made in
+		public Photo TexturePhoto;  // the photo Texture was made from,
+		public Color TextureColor;  // and the color it was made in
 	}
 
 	// Which way the grain runs on each tile.
@@ -328,6 +386,9 @@ public partial class RoomPlanner : Node2D {
 	private Vector2[] _drawnCorners = Array.Empty<Vector2>(); // kept while the room's a rectangle, too, for switching back
 	private Vector2 _drawnAnchor; // see Anchor
 	private float _padding = 20.0f;
+	private float _wallGap;                          // the expansion gap: how far short of the walls the floor stops
+	private float _doorways;                         // the skirting's: the door openings' widths, added up,
+	private float _boardLength = DefaultBoardLength; // and how long its boards come
 	private float _rotationDegrees;
 	// Where in the endless pattern the room's Anchor sits - PenroseGenerator's
 	// cutoutCenter. Sliding the pattern moves this.
@@ -339,10 +400,10 @@ public partial class RoomPlanner : Node2D {
 	private Grain _grain = Grain.Sides;
 	private readonly List<List<TileEdit>> _fixes = new List<List<TileEdit>>(); // oldest first, one list per action (so Undo takes back a whole button press)
 
-	private readonly Wood[] _woods = {
-		new Wood { Path = "res://textures/wood/oak.jpg", SizeCm = 183.0f, GrainDown = true },
-		new Wood { Path = "res://textures/wood/walnut.jpg", SizeCm = 100.0f, GrainDown = false },
-	};
+	private readonly Wood[] _woods = { new Wood { Species = WoodNamed(StartingWoods[0], 0) }, new Wood { Species = WoodNamed(StartingWoods[1], 1) } };
+
+	// Each wood's photo once it's been wanted - null if it couldn't be loaded.
+	private readonly Dictionary<Species, Photo> _photos = new Dictionary<Species, Photo>();
 
 	// The saved layout last saved or loaded ("" for none) - see Saved layouts.
 	private string _layoutName = "";
@@ -357,12 +418,21 @@ public partial class RoomPlanner : Node2D {
 	private bool _tooManyTiles;
 	private int _hovered = -1; // _floor index
 
-	// The room as last laid out (see UpdateRoomGeometry): its outline, the outline
-	// grown by the padding, their bounds and areas.
+	// The room as last laid out (see UpdateRoomGeometry): its outline, the outline the
+	// floor is laid to - the room's, pulled in by the expansion gap - and the room's
+	// grown by the padding; their bounds and areas.
 	private Vector2[] _roomOutline = Array.Empty<Vector2>();
+	private Vector2[] _layOutline = Array.Empty<Vector2>();
 	private Vector2[] _paddedOutline = Array.Empty<Vector2>();
-	private Rect2 _roomBounds, _paddedBounds;
-	private float _roomArea, _paddedArea;
+	private Rect2 _roomBounds, _layBounds, _paddedBounds;
+	private float _roomArea, _layArea, _paddedArea;
+
+	// Finding a good position (see Finding a good position): the search under way, if
+	// any; where the last search that moved the pattern moved it from, for Put back;
+	// and a word on how it went.
+	private PositionSearch _search;
+	private Vector2? _searchedFrom;
+	private string _searchMessage = SearchHint;
 
 	// Drawing and editing the outline (see Room outline).
 	private RoomTool _roomTool = RoomTool.None;
@@ -389,6 +459,13 @@ public partial class RoomPlanner : Node2D {
 	private ConfirmationDialog _confirm;
 	private Action _confirmed; // what _confirm's OK does
 	private Label _shapeInfo;
+	private Button _searchButton;
+	private Button _putBackButton;
+	private Label _searchInfo;
+	private readonly ColorPickerButton[] _colorPickers = new ColorPickerButton[2];
+	private readonly LineEdit[] _materialFields = new LineEdit[2];
+	private Label _woodNote;
+	private Label _skirtingInfo;
 	private readonly ColorRect[] _swatches = new ColorRect[2];
 	private Button _drawButton;
 	private Button _editButton;
@@ -405,17 +482,19 @@ public partial class RoomPlanner : Node2D {
 	private Label _hoverInfo;
 
 	public override void _Ready() {
+		// The window starts out with the project's name - the game's.
+		if (Standalone)
+			GetWindow().Title = AppName;
 		LoadSettings();
 		// The wood photos are drawn mipmapped, so they don't shimmer zoomed out, and
-		// repeat past their edges - they tile seamlessly.
+		// repeat past their edges - they tile seamlessly. Each is loaded when it's
+		// first wanted (see PhotoOf).
 		TextureFilter = TextureFilterEnum.LinearWithMipmaps;
 		TextureRepeat = TextureRepeatEnum.Enabled;
-		LoadPhoto(_woods[0]);
-		LoadPhoto(_woods[1]);
 		_camera = new Camera2D();
 		AddChild(_camera);
 		_camera.MakeCurrent();
-		_confirm = new ConfirmationDialog { Title = "Room Planner", DialogAutowrap = true, MinSize = new Vector2I(380, 0) };
+		_confirm = new ConfirmationDialog { Title = AppName, DialogAutowrap = true, MinSize = new Vector2I(380, 0) };
 		_confirm.Confirmed += () => {
 			Action confirmed = _confirmed;
 			_confirmed = null;
@@ -431,8 +510,13 @@ public partial class RoomPlanner : Node2D {
 	public override void _ExitTree() => SaveSettings();
 
 	public override void _Process(double delta) {
+		// A search for a good position is for the plan as it was when it started.
+		if (_dirty && _search != null)
+			StopSearch("Stopped: the plan changed while searching.");
 		if (_dirty)
 			Regenerate();
+		if (_search != null)
+			StepSearch();
 		if (_showWood) {
 			for (int type = 0; type < 2; type++)
 				UpdateWood(_woods[type], _colors[type]);
@@ -488,6 +572,9 @@ public partial class RoomPlanner : Node2D {
 		_roomOutline = RoomCorners;
 		_roomArea = Mathf.Abs(PolygonMath.SignedArea(_roomOutline));
 		_roomBounds = BoundsOf(_roomOutline);
+		_layOutline = Shrunk(_roomOutline, _wallGap);
+		_layArea = Mathf.Abs(PolygonMath.SignedArea(_layOutline));
+		_layBounds = BoundsOf(_layOutline);
 		_paddedOutline = Grown(_roomOutline, _padding);
 		_paddedArea = Mathf.Abs(PolygonMath.SignedArea(_paddedOutline));
 		_paddedBounds = BoundsOf(_paddedOutline);
@@ -511,6 +598,27 @@ public partial class RoomPlanner : Node2D {
 		return best;
 	}
 
+	// The outline pulled in by `distance` all round, whichever way round it's wound,
+	// its corners kept sharp - the biggest piece of it, where a passage narrower than
+	// twice the distance splits it; the outline itself, if nothing's left of it.
+	private static Vector2[] Shrunk(Vector2[] outline, float distance) {
+		if (distance <= 0.0f)
+			return outline;
+		float area = Mathf.Abs(PolygonMath.SignedArea(outline));
+		Vector2[] best = null;
+		float bestArea = 0.0f;
+		foreach (Vector2[] wound in new[] { outline, outline.Reverse().ToArray() }) {
+			foreach (Vector2[] shrunk in Geometry2D.OffsetPolygon(wound, -distance, Geometry2D.PolyJoinType.Miter)) {
+				float shrunkArea = Mathf.Abs(PolygonMath.SignedArea(shrunk));
+				if (shrunkArea < area && shrunkArea > bestArea) {
+					best = shrunk;
+					bestArea = shrunkArea;
+				}
+			}
+		}
+		return best ?? outline;
+	}
+
 	private static Vector2 Average(Vector2[] points) {
 		Vector2 sum = Vector2.Zero;
 		foreach (Vector2 p in points)
@@ -520,19 +628,25 @@ public partial class RoomPlanner : Node2D {
 
 	// --- The pattern ----------------------------------------------------------------
 
-	// Rebuilds everything from the settings: the stretch of pattern under the padded
-	// room - for the Penrose rhombi a few tiles more all round, so circles at the edge
-	// stay whole, oriented to the matching rules, with the hand fixes applied again on
-	// top.
+	// Rebuilds everything from the settings.
 	private void Regenerate() {
 		_dirty = false;
 		UpdateRoomGeometry();
+		GenerateBoard();
+		Refresh();
+	}
+
+	// The stretch of pattern under the padded room, where _patternOffset puts it - for
+	// the Penrose rhombi a few tiles more all round, so circles at the edge stay whole,
+	// oriented to the matching rules, with the hand fixes applied again on top. `beyond`
+	// reaches that much further out.
+	private void GenerateBoard(float beyond = 0.0f) {
 		_board = new List<BoardTile>();
 		_vertices = new List<BoardVertex>();
 		_tooManyTiles = _paddedArea / MeanTileArea > MaxTiles;
 		if (!_tooManyTiles) {
 			bool rhombs = _pattern == Pattern.PenroseRhombs;
-			Rect2 keep = _paddedBounds.Grow(rhombs ? 3.0f * _edge : TileReach);
+			Rect2 keep = _paddedBounds.Grow((rhombs ? 3.0f * _edge : TileReach) + beyond);
 			// The generators keep tiles whose middles are within `radius` of the
 			// anchor, so reach the corners of `keep`; only those inside it are kept.
 			Vector2 anchor = Anchor;
@@ -557,7 +671,6 @@ public partial class RoomPlanner : Node2D {
 				}
 			}
 		}
-		Refresh();
 	}
 
 	private List<FloorPatterns.Tile> GeneratePattern(float radius) => _pattern switch {
@@ -624,30 +737,36 @@ public partial class RoomPlanner : Node2D {
 	// After anything changes the pattern or how it lies: which tiles break the rules,
 	// and the floor laid from it.
 	private void Refresh() {
-		if (_pattern == Pattern.PenroseRhombs) {
-			var instances = new List<PenroseTileInstance>(_board.Count);
-			foreach (BoardTile tile in _board)
-				instances.Add(new PenroseTileInstance { Kind = tile.IsThin ? TileKind.Thin : TileKind.Thick, Corners = tile.Corners });
-			_ruleBreakers = PenroseTileRules.FindProblemTiles(instances, _edge);
-		}
-		else {
-			_ruleBreakers = new HashSet<int>();
-		}
+		_ruleBreakers = FindRuleBreakers();
 		BuildFloor();
+		LayWood();
 		UpdateCounts();
 		UpdateRuleInfo();
 		UpdateHover();
 		QueueRedraw();
 	}
 
-	// Lays the pattern into the room, sorting each tile by where it lands.
-	private void BuildFloor() {
+	// The _board ids of the tiles that break the matching rules - which only the
+	// Penrose rhombi have.
+	private HashSet<int> FindRuleBreakers() {
+		if (_pattern != Pattern.PenroseRhombs)
+			return new HashSet<int>();
+		var instances = new List<PenroseTileInstance>(_board.Count);
+		foreach (BoardTile tile in _board)
+			instances.Add(new PenroseTileInstance { Kind = tile.IsThin ? TileKind.Thin : TileKind.Thick, Corners = tile.Corners });
+		return PenroseTileRules.FindProblemTiles(instances, _edge);
+	}
+
+	// Lays the pattern into the room, sorting each tile by where it lands: the floor
+	// reaches the expansion gap's line, short of the walls, and the tiles are cut to it.
+	// The board can be laid `shifted` back by that much (see ScoreAt).
+	private void BuildFloor(Vector2 shifted = default) {
 		_floor.Clear();
 		_hovered = -1;
 		foreach (BoardTile boardTile in _board) {
 			var corners = new Vector2[boardTile.Corners.Length];
 			for (int i = 0; i < corners.Length; i++)
-				corners[i] = ToWorld(boardTile.Corners[i]);
+				corners[i] = ToWorld(boardTile.Corners[i] - shifted);
 			Rect2 bounds = BoundsOf(corners);
 			if (!bounds.Intersects(_paddedBounds) || !Overlaps(corners, _paddedOutline))
 				continue;
@@ -656,7 +775,7 @@ public partial class RoomPlanner : Node2D {
 				Type = boardTile.IsThin ? 1 : 0,
 				Corners = corners,
 				Area = PieceArea(corners), // as precise as its pieces' areas, to tell what's missing from it
-				PatternCenter = ToPattern(Average(boardTile.Corners)),
+				PatternCenter = ToPattern(Average(boardTile.Corners) - shifted),
 			};
 			if (LiesInside(corners, bounds)) {
 				tile.Placement = Placement.Whole;
@@ -667,8 +786,8 @@ public partial class RoomPlanner : Node2D {
 				// of a corner or side touching a wall, not pieces anyone would cut.
 				var parts = new List<Vector2[]>();
 				float inside = 0.0f;
-				if (bounds.Intersects(_roomBounds)) {
-					foreach (Vector2[] part in Geometry2D.IntersectPolygons(corners, _roomOutline)) {
+				if (bounds.Intersects(_layBounds)) {
+					foreach (Vector2[] part in Geometry2D.IntersectPolygons(corners, _layOutline)) {
 						float area = PieceArea(part);
 						if (area < Sliver)
 							continue;
@@ -692,7 +811,6 @@ public partial class RoomPlanner : Node2D {
 			}
 			_floor.Add(tile);
 		}
-		LayWood();
 	}
 
 	private const float Sliver = 0.01f; // cm²: less of a tile than this, in the room or out of it, is rounding
@@ -710,20 +828,20 @@ public partial class RoomPlanner : Node2D {
 	private static bool Overlaps(Vector2[] corners, Vector2[] outline) =>
 		corners.Any(corner => PolygonMath.Contains(outline, corner)) || Geometry2D.IntersectPolygons(corners, outline).Count > 0;
 
-	// Whether a tile lies wholly inside the room - touching a wall counts - without
-	// the cost of cutting it out: every corner of it inside, no corner of the room
-	// poking into it and no wall passing through it.
+	// Whether a tile lies wholly inside the floor - touching its edge counts - without
+	// the cost of cutting it out: every corner of it inside, no corner of the floor
+	// poking into it and no edge of it passing through it.
 	private bool LiesInside(Vector2[] corners, Rect2 bounds) {
 		const float Slack = 0.01f;
-		if (!_roomBounds.Grow(Slack).Encloses(bounds))
+		if (!_layBounds.Grow(Slack).Encloses(bounds))
 			return false;
 		foreach (Vector2 corner in corners) {
-			if (!PolygonMath.Contains(_roomOutline, corner) && PolygonMath.DistanceToEdges(_roomOutline, corner) > Slack)
+			if (!PolygonMath.Contains(_layOutline, corner) && PolygonMath.DistanceToEdges(_layOutline, corner) > Slack)
 				return false;
 		}
 		Rect2 within = bounds.Grow(-Slack);
-		for (int i = 0; i < _roomOutline.Length; i++) {
-			Vector2 a = _roomOutline[i], b = _roomOutline[(i + 1) % _roomOutline.Length];
+		for (int i = 0; i < _layOutline.Length; i++) {
+			Vector2 a = _layOutline[i], b = _layOutline[(i + 1) % _layOutline.Length];
 			if (within.HasPoint(a) && PolygonMath.Contains(corners, a) && PolygonMath.DistanceToEdges(corners, a) > Slack)
 				return false;
 			if (!within.Intersects(BoundsOf(new[] { a, b })))
@@ -762,7 +880,7 @@ public partial class RoomPlanner : Node2D {
 	// piece of wood as the pattern is slid or turned.
 	private void LayWood() {
 		foreach (FloorTile tile in _floor) {
-			Wood wood = _woods[tile.Type];
+			Species wood = _woods[tile.Type].Species;
 			uint random = Seed(tile.PatternCenter);
 			Vector2 grain = GrainDirection(tile.Corners);
 			if (NextRandom(ref random) < 0.5f)
@@ -861,52 +979,74 @@ public partial class RoomPlanner : Node2D {
 		return value;
 	}
 
+	// A wood's photo, loaded the first time it's wanted; null if it can't be.
+	private Photo PhotoOf(Species wood) {
+		if (!_photos.TryGetValue(wood, out Photo photo))
+			_photos[wood] = photo = LoadPhoto(wood.Path);
+		return photo;
+	}
+
 	// Straight from the file, which is kept as it is rather than imported (see
 	// res://textures/wood/CREDITS.txt) - the planner makes its own textures from it.
-	private static void LoadPhoto(Wood wood) {
-		byte[] bytes = FileAccess.GetFileAsBytes(wood.Path);
-		var photo = new Image();
-		if (bytes.Length == 0 || photo.LoadJpgFromBuffer(bytes) != Error.Ok) {
-			GD.PushWarning($"Room Planner: couldn't load the wood photo {wood.Path} - its tiles keep their plain color.");
-			return;
+	private static Photo LoadPhoto(string path) {
+		byte[] bytes = FileAccess.GetFileAsBytes(path);
+		var image = new Image();
+		if (bytes.Length == 0 || image.LoadJpgFromBuffer(bytes) != Error.Ok) {
+			GD.PushWarning($"Room Planner: couldn't load the wood photo {path} - its tiles keep their plain color.");
+			return null;
 		}
-		photo.Convert(Image.Format.Rgb8);
+		image.Convert(Image.Format.Rgb8);
 		// The mipmaps are made once, here, and shaded along with the photo (see
 		// Tinted) - near enough the same as making them from each shaded photo, and
 		// quicker while a color is being dragged.
-		photo.GenerateMipmaps();
-		wood.Width = photo.GetWidth();
-		wood.Height = photo.GetHeight();
-		wood.Pixels = photo.GetData();
-		wood.Counts = new[] { new long[256], new long[256], new long[256] };
-		for (int i = 0; i < 3 * wood.Width * wood.Height; i += 3) {
-			wood.Counts[0][wood.Pixels[i]]++;
-			wood.Counts[1][wood.Pixels[i + 1]]++;
-			wood.Counts[2][wood.Pixels[i + 2]]++;
+		image.GenerateMipmaps();
+		var photo = new Photo {
+			Width = image.GetWidth(),
+			Height = image.GetHeight(),
+			Pixels = image.GetData(),
+			Counts = new[] { new long[256], new long[256], new long[256] },
+		};
+		for (int i = 0; i < 3 * photo.Width * photo.Height; i += 3) {
+			photo.Counts[0][photo.Pixels[i]]++;
+			photo.Counts[1][photo.Pixels[i + 1]]++;
+			photo.Counts[2][photo.Pixels[i + 2]]++;
 		}
+		return photo;
 	}
 
-	// Remakes a tile type's wood texture if its color has changed since it was made.
+	// Remakes a tile type's wood texture if its wood or its color has changed since it
+	// was made - or drops it, for a wood whose photo can't be loaded.
 	private void UpdateWood(Wood wood, Color color) {
-		if (wood.Pixels == null || (wood.Texture != null && wood.TextureColor == color))
+		Photo photo = PhotoOf(wood.Species);
+		if (photo == wood.TexturePhoto && (photo == null || wood.TextureColor == color))
 			return;
-		Image image = Tinted(wood, color);
-		if (wood.Texture == null)
-			wood.Texture = ImageTexture.CreateFromImage(image);
-		else
-			wood.Texture.Update(image);
+		if (photo == null) {
+			wood.Texture = null;
+		}
+		else {
+			if (wood.Shaded?.Length != photo.Pixels.Length)
+				wood.Shaded = new byte[photo.Pixels.Length];
+			Image image = Tinted(photo, color, wood.Shaded);
+			// A texture only takes an image of its own size.
+			if (wood.Texture == null || wood.TexturePhoto == null || wood.TexturePhoto.Width != photo.Width || wood.TexturePhoto.Height != photo.Height)
+				wood.Texture = ImageTexture.CreateFromImage(image);
+			else
+				wood.Texture.Update(image);
+		}
+		wood.TexturePhoto = photo;
 		wood.TextureColor = color;
 		QueueRedraw();
 	}
 
-	// The photo in another color: each channel scaled up or down until its average
-	// is the color's, easing off towards white rather than clipping - like the same
-	// wood stained darker or bleached lighter, its grain kept.
-	private static Image Tinted(Wood wood, Color color) {
-		double total = (double)wood.Width * wood.Height;
+	// The photo in another color, made in `shaded` (as big as the photo's pixels):
+	// each channel scaled up or down until its average is the color's, easing off
+	// towards white rather than clipping - like the same wood stained darker or
+	// bleached lighter, its grain kept.
+	private static Image Tinted(Photo photo, Color color, byte[] shaded) {
+		double total = (double)photo.Width * photo.Height;
 		var levels = new byte[3][];
 		for (int channel = 0; channel < 3; channel++) {
-			long[] counts = wood.Counts[channel];
+			long[] counts = photo.Counts[channel];
 			float Mean(float scale) {
 				double sum = 0.0;
 				for (int value = 0; value < 256; value++)
@@ -929,15 +1069,14 @@ public partial class RoomPlanner : Node2D {
 			for (int value = 0; value < 256; value++)
 				levels[channel][value] = (byte)Mathf.RoundToInt(255.0f * Shoulder(value / 255.0f * found));
 		}
-		byte[] pixels = wood.Pixels;
-		byte[] shaded = wood.Shaded ??= new byte[pixels.Length];
+		byte[] pixels = photo.Pixels;
 		byte[] red = levels[0], green = levels[1], blue = levels[2];
 		for (int i = 0; i < pixels.Length; i += 3) {
 			shaded[i] = red[pixels[i]];
 			shaded[i + 1] = green[pixels[i + 1]];
 			shaded[i + 2] = blue[pixels[i + 2]];
 		}
-		return Image.CreateFromData(wood.Width, wood.Height, true, Image.Format.Rgb8, shaded);
+		return Image.CreateFromData(photo.Width, photo.Height, true, Image.Format.Rgb8, shaded);
 	}
 
 	// Leaves a color value alone up to ShoulderStart, then eases it towards 1 without
@@ -1368,7 +1507,7 @@ public partial class RoomPlanner : Node2D {
 				return;
 			else if (key.Keycode == Key.Escape && _roomTool != RoomTool.None)
 				SetRoomTool(RoomTool.None);
-			else if (key.Keycode == Key.Escape)
+			else if (key.Keycode == Key.Escape && !Standalone)
 				GetTree().ChangeSceneToFile(TitleScenePath);
 			else if (key.Keycode == Key.Z && key.CtrlPressed && _pattern == Pattern.PenroseRhombs)
 				UndoFix();
@@ -1926,6 +2065,53 @@ public partial class RoomPlanner : Node2D {
 			_roomInfo.Text = $"Floor {Mathf.Abs(PolygonMath.SignedArea(corners)) / 10000.0f:0.00} m², {corners.Length} walls, {around / 100.0f:0.00} m all round."
 				+ (_roomTool == RoomTool.None && _roomMessage != "" ? $"\n{_roomMessage}" : "");
 		}
+		UpdateSkirtingInfo();
+	}
+
+	// --- Skirting -------------------------------------------------------------------
+
+	// The skirting runs along every wall but across the doorways, in boards of a
+	// length: as many as it takes, a tenth more for the cuts, rounded up.
+	private (float Walls, float Length, int Boards) Skirting() {
+		float walls = Perimeter;
+		float length = Mathf.Max(0.0f, walls - _doorways);
+		int boards = Mathf.CeilToInt(length * (1.0f + SkirtingAllowance) / _boardLength - 0.0001f);
+		return (walls, length, boards);
+	}
+
+	// The corners the skirting turns: inside ones, as in a rectangle's, and outside
+	// ones, round a corner that juts into the room - each a mitre cut, or a corner
+	// piece. A corner put in a straight wall isn't one.
+	private (int Inside, int Outside) SkirtingCorners() {
+		Vector2[] corners = RoomCorners;
+		int n = corners.Length;
+		float winding = Mathf.Sign(PolygonMath.SignedArea(corners));
+		int inside = 0, outside = 0;
+		for (int i = 0; i < n; i++) {
+			Vector2 from = (corners[i] - corners[(i + n - 1) % n]).Normalized();
+			Vector2 to = (corners[(i + 1) % n] - corners[i]).Normalized();
+			float turn = from.Cross(to) * winding;
+			if (Mathf.Abs(turn) < 0.001f && from.Dot(to) > 0.0f)
+				continue;
+			if (turn > 0.0f)
+				inside++;
+			else
+				outside++;
+		}
+		return (inside, outside);
+	}
+
+	private void UpdateSkirtingInfo() {
+		if (_skirtingInfo == null || !IsInstanceValid(_skirtingInfo))
+			return;
+		(float walls, float length, int boards) = Skirting();
+		(int inside, int outside) = SkirtingCorners();
+		string along = _doorways > 0.0f
+			? $"{walls / 100.0f:0.00} m of wall less {Mathf.Min(_doorways, walls) / 100.0f:0.00} m of doorways"
+			: "all round the walls";
+		_skirtingInfo.Text = $"{length / 100.0f:0.00} m of skirting, {along}: {boards} board(s) of {_boardLength:0.#} cm, with a tenth more for the cuts. "
+			+ $"{inside} inside corner(s), {outside} outside (jutting into the room).\n"
+			+ "Doorways: the door openings' widths, added up - no skirting goes across them.";
 	}
 
 	// --- Panel ----------------------------------------------------------------------
@@ -1944,6 +2130,8 @@ public partial class RoomPlanner : Node2D {
 		// Whatever this pattern and room shape don't have stays null.
 		_countLabels.Clear();
 		_swatches[0] = _swatches[1] = null;
+		_colorPickers[0] = _colorPickers[1] = null;
+		_materialFields[0] = _materialFields[1] = null;
 		_drawButton = _editButton = null;
 		_cornerGrid = null;
 		_ruleInfo = _status = null;
@@ -1964,7 +2152,7 @@ public partial class RoomPlanner : Node2D {
 		_scroll.AddChild(box);
 
 		AddHeading(box, "Room Planner", 22);
-		AddNote(box, "Plans a real floor: a pattern - Penrose, einstein hats or a classic parquet lay - of one or two tile types, oak and walnut to start with, in any colors you like, laid into a room: a rectangle or any outline of straight walls you draw.");
+		AddNote(box, "Plans a real floor: a pattern - Penrose, einstein hats or a classic parquet lay - of one or two tile types, oak and walnut to start with or any of ten woods, in any colors you like, laid into a room: a rectangle or any outline of straight walls you draw.");
 
 		AddHeading(box, "Saved layouts", 16);
 		HBoxContainer saveRow = AddButtonRow(box);
@@ -1986,7 +2174,7 @@ public partial class RoomPlanner : Node2D {
 			DirAccess.MakeDirRecursiveAbsolute(LayoutsDir);
 			OS.ShellOpen(ProjectSettings.GlobalizePath(LayoutsDir));
 		});
-		_layoutStatus = AddNote(box, "Keeps everything - room, pattern, where it lies, every fix, the colors and the view - to load back exactly as it was.");
+		_layoutStatus = AddNote(box, "Keeps everything - room, pattern, where it lies, every fix, the woods and colors, and the view - to load back exactly as it was.");
 		ListLayouts();
 
 		AddHeading(box, "Pattern", 16);
@@ -2061,6 +2249,17 @@ public partial class RoomPlanner : Node2D {
 		});
 		AddButton(patternButtons, "Fit view", FitView);
 		AddNote(box, "Drag with the left mouse button to slide the pattern under the room. Right or middle drag pans, the wheel zooms.");
+		HBoxContainer searchButtons = AddButtonRow(box);
+		_searchButton = AddButton(searchButtons, "", () => {
+			if (_search != null)
+				StopSearch("Stopped - the pattern stays where it was.");
+			else
+				StartSearch();
+		});
+		_searchButton.SizeFlagsStretchRatio = 2.0f;
+		_putBackButton = AddButton(searchButtons, "Put back", PutBack);
+		_searchInfo = AddNote(box, "");
+		UpdateSearchPanel();
 
 		AddHeading(box, "Tiles", 16);
 		var tileGrid = new GridContainer { Columns = 3 };
@@ -2084,9 +2283,11 @@ public partial class RoomPlanner : Node2D {
 				QueueRedraw();
 			};
 			tileGrid.AddChild(picker);
+			_colorPickers[of] = picker;
 			var material = new LineEdit { Text = _materials[of], SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
 			material.TextChanged += text => _materials[of] = text.Trim();
 			tileGrid.AddChild(material);
+			_materialFields[of] = material;
 		}
 
 		AddHeading(box, "Wood", 16);
@@ -2097,17 +2298,17 @@ public partial class RoomPlanner : Node2D {
 		};
 		box.AddChild(showWood);
 		GridContainer woodGrid = AddFieldGrid(box);
+		string[] woodNames = Woods.Select(wood => wood.Name).ToArray();
+		for (int type = 0; type < TypeCount; type++) {
+			int of = type;
+			AddChoiceField(woodGrid, Info.Rows[of], woodNames, Array.IndexOf(Woods, _woods[of].Species), index => ChooseWood(of, Woods[index]));
+		}
 		AddChoiceField(woodGrid, "Grain", new[] { "Along a side", "Along the long diagonal" }, (int)_grain, index => {
 			_grain = (Grain)index;
 			LayWood();
 			QueueRedraw();
 		});
-		string photos = TypeCount == 1
-			? "A photo of real oak, shaded to the color above"
-			: $"Photos of real oak ({Info.Words[0]}) and walnut ({Info.Words[1]}), shaded to the colors above";
-		AddNote(box, _woods.All(wood => wood.Pixels != null)
-			? $"{photos}. Along a side, the grain follows each tile's longest side - as tiles cut from a plank come out."
-			: "The wood photos (res://textures/wood) couldn't be loaded - the tiles show their plain colors.");
+		_woodNote = AddNote(box, WoodNote());
 
 		AddHeading(box, "Room", 16);
 		GridContainer roomGrid = AddFieldGrid(box);
@@ -2117,6 +2318,11 @@ public partial class RoomPlanner : Node2D {
 			AddNumberField(roomGrid, "Depth", _roomDepth, 20.0f, 5000.0f, 1.0f, value => ChangeRoom(() => _roomDepth = value));
 		}
 		AddNumberField(roomGrid, "Padding", _padding, 0.0f, 500.0f, 1.0f, value => ChangeRoom(() => _padding = value));
+		// The view stays as it is: the gap's worth zooming in on.
+		AddNumberField(roomGrid, "Expansion gap", _wallGap, 0.0f, MaxWallGap, 0.1f, value => {
+			_wallGap = value;
+			_dirty = true;
+		});
 		if (_roomShape == RoomShape.Drawn) {
 			HBoxContainer tools = AddButtonRow(box);
 			_drawButton = AddButton(tools, "Draw new", () => SetRoomTool(_roomTool == RoomTool.Draw ? RoomTool.None : RoomTool.Draw));
@@ -2130,6 +2336,20 @@ public partial class RoomPlanner : Node2D {
 			UpdateCornerFields();
 		}
 		_roomInfo = AddNote(box, "");
+		AddNote(box, "The expansion gap is how far short of the walls the floor stops - usually 1 to 1.5 cm, hidden by the skirting. The tiles are cut to it.");
+
+		AddHeading(box, "Skirting", 16);
+		GridContainer skirtingGrid = AddFieldGrid(box);
+		AddNumberField(skirtingGrid, "Doorways", _doorways, 0.0f, 10000.0f, 1.0f, value => {
+			_doorways = value;
+			UpdateSkirtingInfo();
+		});
+		AddNumberField(skirtingGrid, "Board length", _boardLength, 30.0f, 600.0f, 1.0f, value => {
+			_boardLength = value;
+			UpdateSkirtingInfo();
+		});
+		_skirtingInfo = AddNote(box, "");
+		UpdateSkirtingInfo();
 
 		// The matching rules come with the Penrose rhombi only.
 		if (_pattern == Pattern.PenroseRhombs) {
@@ -2196,7 +2416,8 @@ public partial class RoomPlanner : Node2D {
 		_hoverInfo = AddNote(box, "");
 		_hoverInfo.AddThemeColorOverride("font_color", HoverOutline);
 
-		AddButton(box, "Back to Title", () => GetTree().ChangeSceneToFile(TitleScenePath));
+		if (!Standalone)
+			AddButton(box, "Back to Title", () => GetTree().ChangeSceneToFile(TitleScenePath));
 
 		// Over the floor, at its top left: what the mouse does while the room's outline
 		// is being drawn or edited.
@@ -2229,7 +2450,38 @@ public partial class RoomPlanner : Node2D {
 			return;
 		_pattern = pattern;
 		_dirty = true;
+		ForgetSearch();
 		RebuildPanel();
+	}
+
+	// A tile type made of another wood: its photo, and the wood's own color and its
+	// name as the material - either to change after as you like.
+	private void ChooseWood(int type, Species wood) {
+		_woods[type].Species = wood;
+		_colors[type] = wood.Color;
+		_materials[type] = wood.Name;
+		// Setting them here doesn't call back.
+		if (_colorPickers[type] != null)
+			_colorPickers[type].Color = wood.Color;
+		if (_materialFields[type] != null)
+			_materialFields[type].Text = wood.Name;
+		if (_swatches[type] != null)
+			_swatches[type].Color = wood.Color;
+		_woodNote.Text = WoodNote();
+		LayWood(); // the photo's size, and which way its grain runs
+		QueueRedraw();
+	}
+
+	// What the wood section says about the photos.
+	private string WoodNote() {
+		Species[] used = _woods.Take(TypeCount).Select(wood => wood.Species).Distinct().ToArray();
+		string[] missing = used.Where(wood => PhotoOf(wood) == null).Select(wood => wood.Name.ToLowerInvariant()).ToArray();
+		if (missing.Length > 0)
+			return $"The photo of {string.Join(" and ", missing)} (res://textures/wood) couldn't be loaded - its tiles show their plain color.";
+		string photos = used.Length == 1
+			? $"A photo of real {used[0].Name.ToLowerInvariant()}, shaded to the color{(TypeCount == 1 ? "" : "s")} above"
+			: $"Photos of real {used[0].Name.ToLowerInvariant()} ({Info.Words[0]}) and {used[1].Name.ToLowerInvariant()} ({Info.Words[1]}), shaded to the colors above";
+		return $"{photos}. Choosing a wood gives its tiles the wood's own color, and its name as their material - change either after as you like. Along a side, the grain follows each tile's longest side - as tiles cut from a plank come out.";
 	}
 
 	private void ChangeTileSize(Action change) {
@@ -2375,7 +2627,10 @@ public partial class RoomPlanner : Node2D {
 		string covered = TypeCount == 1
 			? $"{Info.Words[0]} {laid[0] / 10000.0f:0.00} m²"
 			: $"{Info.Words[0]} {laid[0] / 10000.0f:0.00} m², {Info.Words[1]} {laid[1] / 10000.0f:0.00} m²{areaRatio}";
-		_summary.Text = $"Floor {_roomArea / 10000.0f:0.00} m²: {covered}.\n"
+		string floor = _wallGap > 0.0f
+			? $"Floor {_roomArea / 10000.0f:0.00} m², {_layArea / 10000.0f:0.00} m² of it inside the {_wallGap:0.#} cm expansion gap"
+			: $"Floor {_roomArea / 10000.0f:0.00} m²";
+		_summary.Text = $"{floor}: {covered}.\n"
 			+ $"{LongRunNote}\n"
 			+ $"Small cuts (under {SmallCutShare * 100.0f:0}% of a tile, shown red): {smallCuts}.\n"
 			+ "Every cut piece is counted as a whole tile; off-cuts aren't reused.";
@@ -2472,6 +2727,234 @@ public partial class RoomPlanner : Node2D {
 		return button;
 	}
 
+	// --- Finding a good position -----------------------------------------------------
+
+	// Where the pattern lies under the room decides what's cut along the walls. The
+	// search tries it slid to a grid of places round where it lies, a tile's reach
+	// either way, then to a finer grid round the best of those - turned as it is - and
+	// slides it to the best of all: the fewest small cuts; of places alike in that, the
+	// fewest tiles on the floor breaking the matching rules (if they're showing), then
+	// the fewest tiles to buy, then the biggest smallest cut piece. The pattern's
+	// generated once, far enough out for every place - each place is that stretch of it
+	// moved, much quicker than generating it there afresh (the Penrose rhombi's take a
+	// while, far out in the pattern). It tries places for a share of each frame, so the
+	// planner keeps responding, and stops if the plan changes.
+
+	private const int SearchSteps = 13;          // the first grid's places each way
+	private const int RefineSteps = 7;           // the finer grid's
+	private const ulong SearchFrameUsec = 25000; // a frame's share of the searching
+
+	private const string SearchHint = "Find a good position tries the pattern slid to a couple of hundred places near where it lies, turned as it is, and slides it to where it leaves the fewest small cuts - then the fewest tiles to buy.";
+
+	// How the floor comes out with the pattern in one place.
+	private struct PositionScore {
+		public int SmallCuts;
+		public int RuleBreakers; // on the floor - counted only if the search counts them
+		public int ToBuy;
+		public float Thinnest;   // the smallest cut piece's share of its tile, 1 if nothing's cut
+
+		// Whether this is the better place: compared item by item, in order.
+		public bool Beats(PositionScore other) =>
+			SmallCuts != other.SmallCuts ? SmallCuts < other.SmallCuts
+			: RuleBreakers != other.RuleBreakers ? RuleBreakers < other.RuleBreakers
+			: ToBuy != other.ToBuy ? ToBuy < other.ToBuy
+			: Thinnest > other.Thinnest + 0.0001f;
+	}
+
+	private sealed class PositionSearch {
+		public Vector2 From; // where the pattern lay (_patternOffset)
+		public PositionScore FromScore;
+		public Vector2 Best;
+		public PositionScore BestScore;
+		public bool CountRules;
+		public float Step;     // between the first grid's places
+		public bool Refined;   // on to the finer grid
+		public readonly Queue<Vector2> Places = new Queue<Vector2>();
+		public int Tried, Total;
+		public List<BoardTile> Board;      // the pattern, where it lay, reaching out past every place
+		public HashSet<int> RuleBreakers;  // its tiles that break the rules, if they're counted
+	}
+
+	private void StartSearch() {
+		// From the plan as it is this moment.
+		if (_dirty)
+			Regenerate();
+		if (_tooManyTiles || _floor.Count == 0) {
+			_searchMessage = "Nothing to search - no tiles are laid.";
+			UpdateSearchPanel();
+			return;
+		}
+		var search = new PositionSearch {
+			From = _patternOffset,
+			Best = _patternOffset,
+			CountRules = ShowingRules,
+			Step = 2.0f * TileReach / (SearchSteps - 1),
+			Tried = 1,
+			Total = SearchSteps * SearchSteps + RefineSteps * RefineSteps - 1,
+		};
+		search.FromScore = search.BestScore = ScoreFloor(search.CountRules);
+		// The finer grid reaches a step past the first; a place is that far each way,
+		// and the pattern turns, so it's moved up to √2 times as far.
+		List<BoardTile> board = _board;
+		List<BoardVertex> vertices = _vertices;
+		GenerateBoard((TileReach + search.Step) * Mathf.Sqrt2);
+		search.Board = _board;
+		search.RuleBreakers = search.CountRules ? FindRuleBreakers() : new HashSet<int>();
+		_board = board;
+		_vertices = vertices;
+		AddPlaces(search, search.From, SearchSteps, search.Step);
+		_search = search;
+		_searchMessage = "Trying places...";
+		UpdateSearchPanel();
+	}
+
+	// A square grid of places, `steps` each way and `spacing` apart, round `middle` -
+	// which has been tried already.
+	private static void AddPlaces(PositionSearch search, Vector2 middle, int steps, float spacing) {
+		int half = steps / 2;
+		for (int y = -half; y <= half; y++) {
+			for (int x = -half; x <= half; x++) {
+				if (x != 0 || y != 0)
+					search.Places.Enqueue(middle + new Vector2(x, y) * spacing);
+			}
+		}
+	}
+
+	private void StepSearch() {
+		PositionSearch search = _search;
+		ulong start = Time.GetTicksUsec();
+		while (search.Places.Count > 0 && Time.GetTicksUsec() - start < SearchFrameUsec) {
+			Vector2 place = search.Places.Dequeue();
+			search.Tried++;
+			// The pattern only goes so far (see MaxPatternOffset).
+			if (place.Length() > MaxPatternOffset)
+				continue;
+			PositionScore score = ScoreAt(search, place);
+			if (score.Beats(search.BestScore)) {
+				search.Best = place;
+				search.BestScore = score;
+			}
+		}
+		if (search.Places.Count == 0 && !search.Refined) {
+			// The finer grid reaches the first grid's places either side of the best.
+			search.Refined = true;
+			AddPlaces(search, search.Best, RefineSteps, search.Step / (RefineSteps / 2));
+		}
+		if (search.Places.Count == 0) {
+			FinishSearch();
+			return;
+		}
+		_searchMessage = $"Trying places: {search.Tried} of {search.Total}. Best so far: {ScoreText(search.BestScore, search.CountRules)}.";
+		UpdateSearchPanel();
+	}
+
+	// How the floor comes out with the pattern slid to `place` - the search's stretch
+	// of it moved there, laid out and counted, and the floor put back as it was, so
+	// that none of it is ever drawn.
+	private PositionScore ScoreAt(PositionSearch search, Vector2 place) {
+		Vector2 offset = _patternOffset;
+		List<BoardTile> board = _board;
+		HashSet<int> ruleBreakers = _ruleBreakers;
+		int hovered = _hovered;
+		FloorTile[] floor = _floor.ToArray();
+
+		_patternOffset = place;
+		_board = search.Board;
+		_ruleBreakers = search.RuleBreakers;
+		BuildFloor(place - search.From);
+		PositionScore score = ScoreFloor(search.CountRules);
+
+		_patternOffset = offset;
+		_board = board;
+		_ruleBreakers = ruleBreakers;
+		_hovered = hovered;
+		_floor.Clear();
+		_floor.AddRange(floor);
+		return score;
+	}
+
+	// How the floor laid out now does.
+	private PositionScore ScoreFloor(bool countRules) {
+		var score = new PositionScore { Thinnest = 1.0f };
+		foreach (FloorTile tile in _floor) {
+			if (tile.Placement == Placement.Outside)
+				continue;
+			score.ToBuy++;
+			if (tile.IsSmallCut)
+				score.SmallCuts++;
+			if (tile.Placement == Placement.Cut)
+				score.Thinnest = Mathf.Min(score.Thinnest, tile.InsideArea / tile.Area);
+			if (countRules && _ruleBreakers.Contains(tile.BoardId))
+				score.RuleBreakers++;
+		}
+		return score;
+	}
+
+	// Slides the pattern to the best place found - laid out there afresh, which is
+	// what's reported, and kept only if it's better than where the pattern lay. (The
+	// rules can come out a little differently with the pattern generated afresh.)
+	private void FinishSearch() {
+		PositionSearch search = _search;
+		_search = null;
+		if (search.BestScore.Beats(search.FromScore)) {
+			_patternOffset = search.Best;
+			Regenerate();
+			PositionScore from = search.FromScore, to = ScoreFloor(search.CountRules);
+			if (to.Beats(from)) {
+				_searchedFrom = search.From;
+				var changes = new List<string> { $"small cuts {from.SmallCuts} → {to.SmallCuts}" };
+				if (search.CountRules)
+					changes.Add($"tiles breaking the rules {from.RuleBreakers} → {to.RuleBreakers}");
+				changes.Add($"tiles to buy {from.ToBuy} → {to.ToBuy}");
+				if (from.SmallCuts == to.SmallCuts && from.RuleBreakers == to.RuleBreakers && from.ToBuy == to.ToBuy)
+					changes.Add($"the smallest cut piece {100.0f * from.Thinnest:0}% → {100.0f * to.Thinnest:0}% of its tile");
+				_searchMessage = $"Slid the pattern {search.From.DistanceTo(search.Best):0.#} cm: {string.Join(", ", changes)}. Put back takes it back.";
+				UpdateSearchPanel();
+				return;
+			}
+			_patternOffset = search.From;
+			Regenerate();
+		}
+		_searchMessage = $"Nowhere near does better than where it lies: {ScoreText(search.FromScore, search.CountRules)}.";
+		UpdateSearchPanel();
+	}
+
+	private static string ScoreText(PositionScore score, bool countRules) =>
+		$"{score.SmallCuts} small cut(s){(countRules ? $", {score.RuleBreakers} tile(s) breaking the rules" : "")}, {score.ToBuy} tiles to buy";
+
+	private void StopSearch(string message) {
+		_search = null;
+		_searchMessage = message;
+		UpdateSearchPanel();
+	}
+
+	// Slides the pattern back to where it lay before the search slid it.
+	private void PutBack() {
+		if (_searchedFrom == null || _search != null)
+			return;
+		_patternOffset = _searchedFrom.Value;
+		_searchedFrom = null;
+		_dirty = true;
+		_searchMessage = "Put the pattern back where it lay before the search.";
+		UpdateSearchPanel();
+	}
+
+	// Another pattern, or another plan: the search, and where it started, are of
+	// another plan.
+	private void ForgetSearch() {
+		_search = null;
+		_searchedFrom = null;
+		_searchMessage = SearchHint;
+	}
+
+	private void UpdateSearchPanel() {
+		if (_searchButton == null || !IsInstanceValid(_searchButton))
+			return;
+		_searchButton.Text = _search == null ? "Find a good position" : $"Stop searching ({100 * _search.Tried / _search.Total}%)";
+		_putBackButton.Disabled = _search != null || _searchedFrom == null;
+		_searchInfo.Text = _searchMessage;
+	}
+
 	// --- Export ---------------------------------------------------------------------
 
 	// One tile type's numbers on the floor (the padding doesn't count).
@@ -2541,7 +3024,9 @@ public partial class RoomPlanner : Node2D {
 		var assumptions = new List<string> {
 			"Every tile that has to be cut is counted as one whole tile to buy; off-cuts are not reused anywhere else.",
 			"No spare tiles and no allowance for breakage or cutting mistakes are included.",
-			"Tiles are cut exactly at the wall lines: no expansion gap, skirting or joint width is modeled.",
+			_wallGap > 0.0f
+				? FormattableString.Invariant($"The floor stops {_wallGap:0.0#} cm short of every wall - an expansion gap, hidden under the skirting - and tiles are cut along that line; no joint width between tiles is modeled.")
+				: "Tiles are cut exactly at the wall lines: no expansion gap or joint width between tiles is modeled.",
 			FormattableString.Invariant($"A small cut keeps less than {SmallCutShare * 100.0f:0}% of its tile - fiddly to cut and easy to break."),
 		};
 		assumptions.AddRange(_pattern switch {
@@ -2637,7 +3122,7 @@ public partial class RoomPlanner : Node2D {
 		float laid = totals.Sum(t => t.LaidArea);
 		string room = IsDrawn ? $"a room of {RoomCorners.Length} straight walls" : "a rectangular room";
 		var data = new Godot.Collections.Dictionary {
-			{ "about", $"A floor plan from the Room Planner in Squidy Defence: {room}, tiled with {Info.Described}. For a shopping list use tile_types (what each tile is, and how many to buy) and totals; cut_pieces lists every tile that has to be cut to fit along the walls." },
+			{ "about", $"A floor plan from the Room Planner in Squidy Defence: {room}, tiled with {Info.Described}. For a shopping list use tile_types (what each tile is, and how many to buy), totals, and skirting (the boards along the walls); cut_pieces lists every tile that has to be cut to fit along the walls." },
 			{ "exported_at", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) },
 			{ "units", new Godot.Collections.Dictionary {
 				{ "length", "cm" },
@@ -2660,6 +3145,7 @@ public partial class RoomPlanner : Node2D {
 				{ "offcut_waste_m2", Round((bought - laid) / 10000.0f, 3) },
 				{ "offcut_waste_share", Round((bought - laid) / bought, 3) },
 			} },
+			{ "skirting", SkirtingData() },
 		};
 		if (_pattern == Pattern.PenroseRhombs) {
 			data["matching_rules"] = new Godot.Collections.Dictionary {
@@ -2694,12 +3180,31 @@ public partial class RoomPlanner : Node2D {
 			{ "depth_cm", Round(bounds.Size.Y, 1) },
 			{ "floor_area_m2", Round(Mathf.Abs(PolygonMath.SignedArea(corners)) / 10000.0f, 3) },
 			{ "perimeter_cm", Round(Perimeter, 1) },
+			{ "expansion_gap_cm", Round(_wallGap, 2) },
+			{ "laid_floor_area_m2", Round(_layArea / 10000.0f, 3) },
 			{ "corners_cm", PointsData(corners, 1) },
 			{ "walls", walls },
 		};
 		if (IsDrawn)
 			room["note"] = "An outline of straight walls drawn in the planner, its corners going round in order; width_cm and depth_cm are the size of the box around it.";
+		room["expansion_gap_note"] = "The floor stops expansion_gap_cm short of every wall (0: it reaches the walls); laid_floor_area_m2 is the area inside that line, which the tiles cover.";
 		return room;
+	}
+
+	private Godot.Collections.Dictionary SkirtingData() {
+		(float walls, float length, int boards) = Skirting();
+		(int inside, int outside) = SkirtingCorners();
+		return new Godot.Collections.Dictionary {
+			{ "wall_length_cm", Round(walls, 1) },
+			{ "doorways_cm", Round(Mathf.Min(_doorways, walls), 1) },
+			{ "skirting_length_cm", Round(length, 1) },
+			{ "board_length_cm", Round(_boardLength, 1) },
+			{ "cutting_allowance_share", Round(SkirtingAllowance, 2) },
+			{ "boards_to_buy", boards },
+			{ "inside_corners", inside },
+			{ "outside_corners", outside },
+			{ "note", "Skirting runs along every wall except across the doorways (doorways_cm: the door openings' widths, added up). boards_to_buy is skirting_length_cm plus cutting_allowance_share for the cuts, in boards of board_length_cm, rounded up. Inside corners are ordinary room corners; outside corners jut into the room. Each corner takes a mitre cut, or a corner piece in clip-on systems." },
+		};
 	}
 
 	private Godot.Collections.Dictionary LayoutData() {
@@ -2767,6 +3272,7 @@ public partial class RoomPlanner : Node2D {
 			{ "id", Info.Ids[type] },
 			{ "name", Info.Names[type] },
 			{ "material", _materials[type] },
+			{ "wood_species", _woods[type].Species.Key },
 			{ "color_hex", "#" + _colors[type].ToHtml(false).ToUpperInvariant() },
 			{ "shape", Info.Shapes[type] },
 		};
@@ -2855,7 +3361,8 @@ public partial class RoomPlanner : Node2D {
 		return tiles;
 	}
 
-	// Which walls a cut piece is cut along: those that one of its sides lies on.
+	// Which walls a cut piece is cut along: those that one of its sides lies along -
+	// on the wall, or on the expansion gap's line in front of it.
 	private Godot.Collections.Array WallsTouched(FloorTile tile) {
 		const float OnWall = 0.05f;
 		int n = _roomOutline.Length;
@@ -2867,12 +3374,28 @@ public partial class RoomPlanner : Node2D {
 					continue;
 				for (int wall = 0; wall < n; wall++) {
 					Vector2 a = _roomOutline[wall], b = _roomOutline[(wall + 1) % n];
-					if (PolygonMath.DistanceToSegment(p, a, b) < OnWall && PolygonMath.DistanceToSegment(q, a, b) < OnWall)
+					if (AlongWall(p, a, b, OnWall) && AlongWall(q, a, b, OnWall))
 						walls.Add(wall);
 				}
 			}
 		}
 		return new Godot.Collections.Array(walls.Select(wall => Variant.From(WallName(wall))));
+	}
+
+	// Whether a point lies on the line the floor stops at in front of the wall from a
+	// to b: the expansion gap from it, within `slack` - the wall itself, with no gap.
+	// The line runs on past the wall's ends by the gap, to meet the next wall's line
+	// round a corner that juts into the room.
+	private bool AlongWall(Vector2 point, Vector2 a, Vector2 b, float slack) {
+		if (_wallGap <= 0.0f)
+			return PolygonMath.DistanceToSegment(point, a, b) < slack;
+		float length = a.DistanceTo(b);
+		if (length < slack)
+			return false;
+		Vector2 along = (b - a) / length;
+		float at = (point - a).Dot(along);
+		float off = Mathf.Abs(along.Cross(point - a));
+		return at > -_wallGap - slack && at < length + _wallGap + slack && Mathf.Abs(off - _wallGap) < slack;
 	}
 
 	private static Godot.Collections.Array PolygonsData(Vector2[][] polygons) =>
@@ -2903,6 +3426,8 @@ public partial class RoomPlanner : Node2D {
 			md.AppendLine(Text($"- An outline of {corners.Length} straight walls, floor area {floorArea / 10000.0f:0.00} m², {Perimeter / 100.0f:0.00} m of wall all round, inside a {bounds.Size.X:0.#} × {bounds.Size.Y:0.#} cm box."));
 		else
 			md.AppendLine(Text($"- {_roomWidth:0.#} × {_roomDepth:0.#} cm, floor area {floorArea / 10000.0f:0.00} m²."));
+		if (_wallGap > 0.0f)
+			md.AppendLine(Text($"- The floor stops {_wallGap:0.0#} cm short of the walls - an expansion gap, under the skirting - so {_layArea / 10000.0f:0.00} m² of it is laid."));
 		md.AppendLine(_pattern switch {
 			Pattern.KitesAndDarts => Text($"- Tiled with a Penrose kite and dart tiling (P2): kites and darts with {_kiteSide:0.##} cm long sides and {_kiteSide / Phi:0.##} cm short sides, laid edge to edge."),
 			Pattern.AmmannBeenker => Text($"- Tiled with an Ammann-Beenker tiling: squares and 45° rhombi with {_squareEdge:0.##} cm sides, laid edge to edge."),
@@ -2968,6 +3493,15 @@ public partial class RoomPlanner : Node2D {
 			float allLaid = totals.Sum(t => t.LaidArea);
 			md.AppendLine(Text($"| All | {totals.Sum(t => t.Whole)} | {totals.Sum(t => t.Cut)} | **{totals.Sum(t => t.ToBuy)}** | {allLaid / 10000.0f:0.00} m² | {allBought / 10000.0f:0.00} m² | {(allBought - allLaid) / 10000.0f:0.00} m² | {totals.Sum(t => t.SmallCuts)} |"));
 		}
+		md.AppendLine();
+		md.AppendLine("## Skirting");
+		md.AppendLine();
+		(float walls, float skirting, int boards) = Skirting();
+		(int inside, int outside) = SkirtingCorners();
+		string doorways = _doorways > 0.0f ? Text($", less {Mathf.Min(_doorways, walls) / 100.0f:0.00} m of doorways") : ", no doorways entered";
+		md.AppendLine(Text($"- {skirting / 100.0f:0.00} m of skirting: {walls / 100.0f:0.00} m of wall{doorways}."));
+		md.AppendLine(Text($"- **{boards}** boards of {_boardLength:0.#} cm, with {SkirtingAllowance * 100.0f:0}% added for the cuts."));
+		md.AppendLine(Text($"- {inside} inside corner{(inside == 1 ? "" : "s")} and {outside} outside corner{(outside == 1 ? "" : "s")} (jutting into the room), each a mitre cut or a corner piece."));
 		md.AppendLine();
 		md.AppendLine("## Assumptions");
 		md.AppendLine();
@@ -3067,8 +3601,9 @@ public partial class RoomPlanner : Node2D {
 	}
 
 	// Takes on a plan as WriteState writes it. Anything missing keeps its value - but
-	// the pattern and the room's shape, which plans from before there was a choice
-	// don't have, are Penrose rhombi in a rectangle, and herringbone is single.
+	// what plans from before there was a choice don't have is as it was then: Penrose
+	// rhombi in a rectangle, single herringbone, oak and walnut, no expansion gap, and
+	// no doorways in skirting of the usual boards.
 	private void ReadState(ConfigFile config) {
 		string kind = (string)config.GetValue("pattern", "kind", Patterns[Pattern.PenroseRhombs].Key);
 		_pattern = Patterns.Where(entry => entry.Value.Key == kind).Select(entry => entry.Key).DefaultIfEmpty(Pattern.PenroseRhombs).First();
@@ -3093,6 +3628,9 @@ public partial class RoomPlanner : Node2D {
 			_drawnCorners = Array.Empty<Vector2>();
 		_drawnAnchor = (Vector2)config.GetValue("room", "anchor", _drawnCorners.Length > 0 ? BoundsOf(_drawnCorners).GetCenter() : Vector2.Zero);
 		_padding = (float)config.GetValue("room", "padding", _padding);
+		_wallGap = Mathf.Clamp((float)config.GetValue("room", "expansion_gap", 0.0f), 0.0f, MaxWallGap);
+		_doorways = Mathf.Max(0.0f, (float)config.GetValue("skirting", "doorways", 0.0f));
+		_boardLength = Mathf.Clamp((float)config.GetValue("skirting", "board_length", DefaultBoardLength), 30.0f, 600.0f);
 		_rotationDegrees = (float)config.GetValue("pattern", "rotation", _rotationDegrees);
 		_patternOffset = (Vector2)config.GetValue("pattern", "offset", _patternOffset);
 		// Type 0 and 1 keep the names they had when there were only thick and thin.
@@ -3100,6 +3638,8 @@ public partial class RoomPlanner : Node2D {
 		_colors[1] = (Color)config.GetValue("colors", "thin", _colors[1]);
 		_materials[0] = (string)config.GetValue("materials", "thick", _materials[0]);
 		_materials[1] = (string)config.GetValue("materials", "thin", _materials[1]);
+		_woods[0].Species = WoodNamed((string)config.GetValue("wood", "thick", StartingWoods[0]), 0);
+		_woods[1].Species = WoodNamed((string)config.GetValue("wood", "thin", StartingWoods[1]), 1);
 		_showRules = (bool)config.GetValue("rules", "show", _showRules);
 		_showWood = (bool)config.GetValue("wood", "show", _showWood);
 		string grain = (string)config.GetValue("wood", "grain_along", _grain == Grain.Sides ? "sides" : "long_diagonal");
@@ -3132,6 +3672,7 @@ public partial class RoomPlanner : Node2D {
 		config.SetValue("room", "width", _roomWidth);
 		config.SetValue("room", "depth", _roomDepth);
 		config.SetValue("room", "padding", _padding);
+		config.SetValue("room", "expansion_gap", _wallGap);
 		config.SetValue("room", "shape", _roomShape == RoomShape.Drawn ? "drawn" : "rectangle");
 		config.SetValue("room", "corners", _drawnCorners);
 		config.SetValue("room", "anchor", _drawnAnchor);
@@ -3155,6 +3696,10 @@ public partial class RoomPlanner : Node2D {
 		config.SetValue("rules", "show", _showRules);
 		config.SetValue("wood", "show", _showWood);
 		config.SetValue("wood", "grain_along", _grain == Grain.Sides ? "sides" : "long_diagonal");
+		config.SetValue("wood", "thick", _woods[0].Species.Key);
+		config.SetValue("wood", "thin", _woods[1].Species.Key);
+		config.SetValue("skirting", "doorways", _doorways);
+		config.SetValue("skirting", "board_length", _boardLength);
 		var fixes = new Godot.Collections.Array();
 		foreach (List<TileEdit> fix in _fixes) {
 			var edits = new Godot.Collections.Array();
@@ -3258,6 +3803,7 @@ public partial class RoomPlanner : Node2D {
 
 	private void ApplyLayout(ConfigFile config, string name) {
 		ReadState(config);
+		ForgetSearch();
 		_layoutName = name;
 		float zoom = Mathf.Clamp((float)config.GetValue("view", "zoom", _camera.Zoom.X), MinZoom, MaxZoom);
 		_camera.Zoom = new Vector2(zoom, zoom);
@@ -3318,6 +3864,11 @@ public partial class RoomPlanner : Node2D {
 					("room", "corners") => (Variant)Array.Empty<Vector2>(),
 					("room", "anchor") => (Variant)Vector2.Zero,
 					("pattern", "herringbone_side_by_side") => (Variant)1,
+					("room", "expansion_gap") => (Variant)0.0f,
+					("wood", "thick") => (Variant)StartingWoods[0],
+					("wood", "thin") => (Variant)StartingWoods[1],
+					("skirting", "doorways") => (Variant)0.0f,
+					("skirting", "board_length") => (Variant)DefaultBoardLength,
 					_ => mine,
 				};
 				if (GD.VarToStr(mine) != GD.VarToStr(theirs))

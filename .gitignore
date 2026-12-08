@@ -2,9 +2,13 @@
 # fully regenerable from the project files, never needs to be committed.
 .godot/
 
-# Godot export artifacts, if this project is ever exported
+# Godot export artifacts. The two builds - the game and the Room Planner - land in
+# build/ (see export_presets.cfg, which is kept: Godot 4 stores export passwords
+# apart from it, in .godot/export_credentials.cfg). build/.gdignore stays, to keep
+# the editor from importing what's exported there.
+build/*
+!build/.gdignore
 export.cfg
-export_presets.cfg
 *.pck
 *.exe
 *.pdb

@@ -16,8 +16,10 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 config/name="Squidy Defence"
 run/main_scene="res://scenes/Title.tscn"
+run/main_scene.room_planner="res://scenes/RoomPlanner.tscn"
 config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
 config/icon="res://icon.svg"
+config/icon.room_planner="res://icons/room_planner.svg"
 
 [autoload]
 
