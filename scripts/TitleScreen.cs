@@ -8,11 +8,9 @@ using System.Globalization;
 // (see GridFile). The choice reaches Main through GameManager.GridFilePath and
 // GameManager.Tiling. A saved grid is test-loaded here first, so a broken or
 // outdated file shows why it can't be used instead of quietly falling back to a
-// generated grid once the game starts. Running from the editor, it also opens the
-// Room Planner - exported, that's an app of its own (see RoomPlanner.Standalone).
+// generated grid once the game starts.
 public partial class TitleScreen : Control {
 	private const string MainScenePath = "res://scenes/Main.tscn";
-	private const string RoomPlannerScenePath = "res://scenes/RoomPlanner.tscn";
 
 	private ItemList _savedList;
 	private Button _loadButton;
@@ -41,11 +39,6 @@ public partial class TitleScreen : Control {
 
 		AddModeButton(box, TilingKind.Penrose, "Two tiles, thin and thick rhombi - each tower needs the right one.");
 		AddModeButton(box, TilingKind.Hat, "One tile, the aperiodic \"hat\" - any tower fits anywhere.");
-		// Not a game: plans a real floor (see RoomPlanner). Exported, the game leaves it
-		// out - the planner is built as an app of its own, Room Planner.exe.
-		if (OS.HasFeature("editor"))
-			AddButtonWithBlurb(box, "Room Planner", "Lay a real floor - Penrose, hats or classic parquet - into a room of any shape: pick the pattern, tile size and colors.\nOnly here in the editor - exported, it's an app of its own: Room Planner.exe.",
-				() => GetTree().ChangeSceneToFile(RoomPlannerScenePath));
 
 		box.AddChild(new HSeparator());
 

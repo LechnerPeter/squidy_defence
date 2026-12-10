@@ -1,5 +1,6 @@
 using Godot;
 using System.Collections.Generic;
+using Tilings.Einstein;
 
 public readonly record struct ChoiceOption(string Id, string Label, string Description);
 

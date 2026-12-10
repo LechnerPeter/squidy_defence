@@ -1,4 +1,7 @@
 using Godot;
+using Tilings;
+using Tilings.Penrose;
+using Tilings.Einstein;
 using System;
 using System.Collections.Generic;
 
@@ -117,10 +120,10 @@ public static class GridFile {
 			// first is the tile's orientation under PenroseTileRules (see
 			// Main.FlipPenroseTileAt), including any manual flips made before
 			// the export.
-			var corners = new Vector2[cornerCount];
+			var corners = new System.Numerics.Vector2[cornerCount];
 			for (int i = 0; i < cornerCount; i++) {
 				Godot.Collections.Array point = cornerData[i].AsGodotArray();
-				corners[i] = new Vector2(point[0].AsSingle(), point[1].AsSingle());
+				corners[i] = new System.Numerics.Vector2(point[0].AsSingle(), point[1].AsSingle());
 			}
 			var tile = new BoardTile { Id = id, Corners = corners };
 			if (hat) {
@@ -132,7 +135,7 @@ public static class GridFile {
 					return null;
 				}
 				Godot.Collections.Array center = tileData[centerKey].AsGodotArray();
-				tile.Center = new Vector2(center[0].AsSingle(), center[1].AsSingle());
+				tile.Center = new System.Numerics.Vector2(center[0].AsSingle(), center[1].AsSingle());
 				tile.IsMirrored = tileData.ContainsKey("mirrored") && tileData["mirrored"].AsBool();
 				if (tileData.ContainsKey("hat_label") && Enum.TryParse(tileData["hat_label"].AsString(), out HatLabel label))
 					tile.HatLabel = label;

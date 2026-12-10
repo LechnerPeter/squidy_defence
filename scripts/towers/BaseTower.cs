@@ -2,6 +2,8 @@ using Godot;
 using Godot.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using Tilings;
+using Tilings.Einstein;
 
 // A tower's real footprint on the board: one entry per occupied tile, each with its
 // own actual corners (Penrose tiles aren't uniform the way hex cells were, so a
@@ -68,7 +70,7 @@ public readonly struct TileShape {
 	// for a tower dropped directly onto an outpost platform there - drawn the same
 	// shape as every tile around it rather than as a rhombus.
 	public static TileShape Hat(Vector2 centerOffset, float hatUnit) {
-		Vector2[] corners = HatTiling.PlatformHatCorners(hatUnit);
+		Vector2[] corners = HatTiling.PlatformHatCorners(hatUnit).ToGodot();
 		for (int i = 0; i < corners.Length; i++)
 			corners[i] += centerOffset;
 		return new TileShape { CenterOffset = centerOffset, CornerOffsets = corners, BodyName = HatBody };
@@ -245,7 +247,7 @@ public abstract partial class BaseTower : Node2D {
 			var glyph = (Sprite2D)authoredGlyph.Duplicate();
 			glyph.Position = Vector2.Zero;
 			glyph.Rotation = 0.0f;
-			glyph.Scale = authoredGlyph.Scale * (RoomInsideShapes(Vector2.Zero) / PolygonMath.DistanceToEdges(template.Polygon, Vector2.Zero));
+			glyph.Scale = authoredGlyph.Scale * (RoomInsideShapes(Vector2.Zero) / PolygonMath.DistanceToEdges(template.Polygon.ToNumerics(), System.Numerics.Vector2.Zero));
 			visual.AddChild(glyph);
 		}
 	}
@@ -263,7 +265,7 @@ public abstract partial class BaseTower : Node2D {
 		foreach ((Vector2 a, Vector2 b) in edges) {
 			bool shared = edges.Any(other => other.A.IsEqualApprox(b) && other.B.IsEqualApprox(a));
 			if (!shared)
-				best = Mathf.Min(best, PolygonMath.DistanceToSegment(point, a, b));
+				best = Mathf.Min(best, PolygonMath.DistanceToSegment(point.ToNumerics(), a.ToNumerics(), b.ToNumerics()));
 		}
 		return best;
 	}
@@ -311,7 +313,7 @@ public abstract partial class BaseTower : Node2D {
 		var corners = new Vector2[shape.CornerOffsets.Length];
 		for (int i = 0; i < corners.Length; i++)
 			corners[i] = shape.CornerOffsets[i] - shape.CenterOffset;
-		float fit = PolygonMath.DistanceToEdges(corners, Vector2.Zero) / PolygonMath.DistanceToEdges(template.Polygon, Vector2.Zero);
+		float fit = PolygonMath.DistanceToEdges(corners.ToNumerics(), System.Numerics.Vector2.Zero) / PolygonMath.DistanceToEdges(template.Polygon.ToNumerics(), System.Numerics.Vector2.Zero);
 
 		var body = (Polygon2D)template.Duplicate();
 		body.Name = shape.BodyName;
@@ -450,7 +452,7 @@ public abstract partial class BaseTower : Node2D {
 	private void AddPlinths() {
 		foreach (Polygon2D body in _bodies) {
 			Vector2[] corners = body.Polygon;
-			Vector2 center = PolygonMath.VertexAverage(corners);
+			Vector2 center = PolygonMath.VertexAverage(corners.ToNumerics()).ToGodot();
 			for (int i = 0; i < corners.Length; i++)
 				corners[i] = center + (corners[i] - center) * PlinthScale;
 			var plinth = new Polygon2D {

@@ -1,4 +1,7 @@
 using Godot;
+using Tilings;
+using Tilings.Penrose;
+using Tilings.Einstein;
 using System;
 using System.Collections.Generic;
 
@@ -194,7 +197,7 @@ public partial class Main : Node2D {
 		float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
 		float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
 		foreach (BoardTile tile in _grid.Tiles) {
-			foreach (Vector2 corner in tile.Corners) {
+			foreach (System.Numerics.Vector2 corner in tile.Corners) {
 				minX = Mathf.Min(minX, corner.X);
 				minY = Mathf.Min(minY, corner.Y);
 				maxX = Mathf.Max(maxX, corner.X);
@@ -717,9 +720,9 @@ public partial class Main : Node2D {
 		BoardTile tile = _grid.Tiles[tileId];
 		var corners = new Vector2[tile.Corners.Length];
 		for (int i = 0; i < corners.Length; i++)
-			corners[i] = tile.Corners[i] - towerWorldPos;
+			corners[i] = tile.Corners[i].ToGodot() - towerWorldPos;
 		string body = _grid.Tiling == TilingKind.Hat ? TileShape.HatBody : tile.IsThin ? TileShape.ThinBody : TileShape.ThickBody;
-		return new TileShape { CenterOffset = tile.Center - towerWorldPos, CornerOffsets = corners, BodyName = body };
+		return new TileShape { CenterOffset = tile.Center.ToGodot() - towerWorldPos, CornerOffsets = corners, BodyName = body };
 	}
 
 	private List<TileShape> TileShapesAt(List<int> tileIds, Vector2 towerWorldPos) {
@@ -2028,12 +2031,12 @@ public partial class Main : Node2D {
 			// seeing, and a swimming enemy can be standing right on it.
 			if (_grid.IsBlocked(tile.Id) && !_waterCells.Contains(tile.Id))
 				continue;
-			if (HasLineOfSight(fromPos, tile.Center, ignoreCells))
-				_hoverOverlay.DrawColoredPolygon(tile.Corners, visible);
+			if (HasLineOfSight(fromPos, tile.Center.ToGodot(), ignoreCells))
+				_hoverOverlay.DrawColoredPolygon(tile.Corners.ToGodot(), visible);
 		}
 	}
 
-	private Vector2[] TilePoints(int tileId) => _grid.Tiles[tileId].Corners;
+	private Vector2[] TilePoints(int tileId) => _grid.Tiles[tileId].Corners.ToGodot();
 
 	private void DrawTileOutline(int tileId, Color color, float width = 1.0f) {
 		Vector2[] pts = TilePoints(tileId);
@@ -2058,7 +2061,7 @@ public partial class Main : Node2D {
 			float angleB = (arc.EndpointTowardNext - arc.Center).Angle();
 			float sweep = Mathf.Wrap(angleB - angleA, -Mathf.Pi, Mathf.Pi);
 			Color color = arc.Color == ArcColor.Red ? ArcRed : ArcBlue;
-			DrawArc(arc.Center, arc.Radius, angleA, angleA + sweep, 12, color, 2.0f, true);
+			DrawArc(arc.Center.ToGodot(), arc.Radius, angleA, angleA + sweep, 12, color, 2.0f, true);
 		}
 	}
 
@@ -2198,7 +2201,7 @@ public partial class Main : Node2D {
 		var tiles = new Godot.Collections.Array();
 		foreach (BoardTile tile in _grid.Tiles) {
 			var corners = new Godot.Collections.Array();
-			foreach (Vector2 corner in tile.Corners)
+			foreach (System.Numerics.Vector2 corner in tile.Corners)
 				corners.Add(ToJsonPoint(corner));
 			var entry = new Godot.Collections.Dictionary { { "id", tile.Id } };
 			if (hat) {
@@ -2207,9 +2210,9 @@ public partial class Main : Node2D {
 				// Mid-morph, the tile as generated too - what a reload morphs from
 				// (see GridFile.Load).
 				if (_grid.HatMorphAmount > 0.0f) {
-					(Vector2[] hatCorners, Vector2 hatCenter) = _grid.HatShape(tile.Id);
+					(System.Numerics.Vector2[] hatCorners, System.Numerics.Vector2 hatCenter) = _grid.HatShape(tile.Id);
 					var hatCornerPoints = new Godot.Collections.Array();
-					foreach (Vector2 corner in hatCorners)
+					foreach (System.Numerics.Vector2 corner in hatCorners)
 						hatCornerPoints.Add(ToJsonPoint(corner));
 					entry["hat_corners"] = hatCornerPoints;
 					entry["hat_center"] = ToJsonPoint(hatCenter);
@@ -2274,5 +2277,5 @@ public partial class Main : Node2D {
 		_ui.ShowStatus($"Exported {_grid.Tiles.Count} tiles to {absolutePath}");
 	}
 
-	private static Godot.Collections.Array ToJsonPoint(Vector2 point) => new Godot.Collections.Array { point.X, point.Y };
+	private static Godot.Collections.Array ToJsonPoint(System.Numerics.Vector2 point) => new Godot.Collections.Array { point.X, point.Y };
 }

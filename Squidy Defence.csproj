@@ -4,5 +4,13 @@
     <TargetFramework Condition=" '$(GodotTargetPlatform)' == 'android' ">net9.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <RootNamespace>SquidyDefence</RootNamespace>
+    <!-- The tiling packages (Tilings.Core / Penrose / Einstein) live in the sibling room_planner
+         repo. Point this somewhere else with -p:TilingsRepo=... if it is cloned elsewhere. -->
+    <TilingsRepo Condition=" '$(TilingsRepo)' == '' ">$(MSBuildThisFileDirectory)..\room_planner\</TilingsRepo>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(TilingsRepo)src\Tilings.Core\Tilings.Core.csproj" />
+    <ProjectReference Include="$(TilingsRepo)src\Tilings.Penrose\Tilings.Penrose.csproj" />
+    <ProjectReference Include="$(TilingsRepo)src\Tilings.Einstein\Tilings.Einstein.csproj" />
+  </ItemGroup>
 </Project>

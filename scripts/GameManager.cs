@@ -71,6 +71,8 @@ public partial class GameManager : Node {
 
 	public override void _Ready() {
 		Instance = this;
+		// Before any board is generated: routes the tiling packages' warnings to Godot.
+		TilingBridge.Init();
 	}
 
 	public void Reset() {
